@@ -48,9 +48,10 @@ import { CartAnimationProvider } from './context/CartAnimationContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import PageTransition from './components/common/PageTransition';
 import { AnimatePresence } from 'framer-motion';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 // import { MaintenanceModal } from './components/common/MaintenanceNotice'; // Commented out for live ordering
 import GoogleCustomerReviewsBadge from './components/GoogleCustomerReviewsBadge';
+import { trackPageView } from './utils/analytics';
 // import { Agentation } from 'agentation';
 
 // Wrapper to scroll to top on route change
@@ -61,6 +62,31 @@ const ScrollToTop = () => {
       window.scrollTo(0, 0);
     }
   }, [pathname, hash]);
+  return null;
+};
+
+// Tracks SPA route changes after initial page load without duplicating initial tag hit
+const AnalyticsTracker = () => {
+  const { pathname, search } = useLocation();
+  const isInitialLoad = useRef(true);
+
+  useEffect(() => {
+    if (isInitialLoad.current) {
+      isInitialLoad.current = false;
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      trackPageView({
+        path: `${pathname}${search}`,
+        title: document.title,
+        location: window.location.href,
+      });
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [pathname, search]);
+
   return null;
 };
 
@@ -137,6 +163,7 @@ const AppContent = () => {
   return (
     <>
       <ScrollToTop />
+      <AnalyticsTracker />
       {/* Maintenance Notice Modal (Commented out for live ordering; re-enable when maintenance is required) */}
       {/* <MaintenanceModal 
         isOpen={showMaintenanceModal} 

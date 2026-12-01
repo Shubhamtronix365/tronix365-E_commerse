@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import client from '../api/client';
 import { useAuth } from './AuthContext';
 import { roundToTwo } from '../utils/priceUtils';
+import { trackAddToCart, trackRemoveFromCart } from '../utils/analytics';
 
 const CartContext = createContext();
 
@@ -159,6 +160,7 @@ export const CartProvider = ({ children }) => {
                     }
                     return [...prev, newItem];
                 });
+                trackAddToCart(response.data.product || product, numQty);
                 toast.success("Added to cart");
                 return true;
             } catch (error) {
@@ -180,6 +182,7 @@ export const CartProvider = ({ children }) => {
                 return [...prevItems, { ...product, quantity: numQty, selected: true }];
             }
         });
+        trackAddToCart(product, numQty);
         toast.success("Added to cart");
         return true;
     };
@@ -203,6 +206,9 @@ export const CartProvider = ({ children }) => {
                 bundle: item.bundle
             }));
             setCartItems(mergedItems);
+            mergedItems
+                .filter(item => item.bundle_id === bundleId)
+                .forEach(item => trackAddToCart(item, item.quantity));
             toast.success("Bundle added to cart");
             return true;
         } catch (error) {
@@ -219,6 +225,9 @@ export const CartProvider = ({ children }) => {
             } catch (error) {
                 console.error("Failed to remove from cart:", error);
             }
+        }
+        if (item) {
+            trackRemoveFromCart(item, item.quantity);
         }
         setCartItems(prevItems => prevItems.filter(item => item.cart_item_id !== identifier && item.id !== identifier));
     };

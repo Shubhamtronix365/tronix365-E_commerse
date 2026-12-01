@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, Check, X as XIcon, ArrowLeft, ArrowRight, Star, ShieldCheck, Truck, Heart, Share2, FileText, Globe, Download, ExternalLink, Shield, HelpCircle, PackageCheck, Tag, Factory, Clock, Split, Zap, Copy } from 'lucide-react';
@@ -25,6 +25,7 @@ import ProductImageGallery from '../components/product/ProductImageGallery';
 import EstimatedDelivery from '../components/product/EstimatedDelivery';
 import { slugify } from '../utils/slugify';
 import { formatPrice } from '../utils/priceUtils';
+import { trackViewItem } from '../utils/analytics';
 
 const parseFeature = (feat) => {
     if (!feat) return null;
@@ -183,6 +184,14 @@ const ProductDetails = () => {
     const [isTowerModalOpen, setIsTowerModalOpen] = useState(false);
     const [requestedTowerQty, setRequestedTowerQty] = useState(10);
     const [copiedSku, setCopiedSku] = useState(false);
+    const lastTrackedProductIdRef = useRef(null);
+
+    useEffect(() => {
+        if (product?.id && lastTrackedProductIdRef.current !== product.id) {
+            lastTrackedProductIdRef.current = product.id;
+            trackViewItem(product);
+        }
+    }, [product]);
 
     const handleCopySku = (e) => {
         if (e) e.preventDefault();

@@ -113,6 +113,10 @@ Tronix365 is a state-of-the-art, full-stack e-commerce web application engineere
   - **Reorder & Direct CDN Input**: Dedicated `[← Left]` and `[Right →]` reorder buttons with disabled edge states, alongside a full-width Direct CDN URL input and a prominent `[+ Add URL]` action button that never wraps or truncates.
   - **Interactive Upload Tile**: Dashed `+ Add Another Image (PNG, JPG, WEBP to CDN)` card at the end of the gallery with instant file dialog trigger.
 - **Google Customer Reviews Opt-In Integration**: Official Google Merchant Center post-checkout survey integration (Merchant ID: `5820417048`) on the order confirmation screen.
+- **Google Tag & E-Commerce Conversion Analytics (`GTM-NSSJC7GP`)**:
+  - **Base Google Tag (`index.html`)**: Installed `GTM-NSSJC7GP` immediately after `<head>` for Google Ads and GA4 verification.
+  - **Production-Safe Funnel Tracking (`src/utils/analytics.js`)**: Centralized, ad-blocker-resilient tracking for SPA route transitions (`page_view`) and e-commerce funnel events (`view_item`, `add_to_cart`, `remove_from_cart`, `view_cart`, `begin_checkout`, and `purchase`) with automatic `localhost`/dev suppression and `localStorage`+in-memory `transaction_id` deduplication to prevent duplicate conversion counting on page refresh.
+  - **Frontend Environment Variables**: Optional `VITE_GOOGLE_TAG_ID` (defaults to `GTM-NSSJC7GP`) and `VITE_ENABLE_ANALYTICS` (`true` to force-enable on `localhost` during Tag Assistant testing).
 - **Saved Address Book & 1-Click Fast Checkout**: Complete multi-address book for registered customers (Home, Office, Factory, Warehouse, Other) with default address flags, automatic PIN code postal lookup (India Post API), and B2B GSTIN tax invoicing support.
   - **User Dashboard Address Book**: Add, edit, delete, and switch default shipping destinations with an intuitive dark bento UI.
   - **1-Click Checkout Autofill**: Automatic pre-selection of primary default address during checkout, interactive address cards, and seamless "+ Save this address" checkbox for new locations.

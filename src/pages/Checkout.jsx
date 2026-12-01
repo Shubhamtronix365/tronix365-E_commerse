@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
@@ -10,6 +10,7 @@ import { getImageUrl } from '../utils/imageUtils';
 import ShippingMethodSelector from '../components/checkout/ShippingMethodSelector';
 import CheckoutOrderSummary from '../components/checkout/CheckoutOrderSummary';
 import { calculateTaxAndTotals, roundToTwo, formatPrice } from '../utils/priceUtils';
+import { trackBeginCheckout } from '../utils/analytics';
 
 const Checkout = () => {
     const { selectedItems, cartTotal, subtotal: cartSubtotal, bundleDiscounts, clearCart, syncCart, cartWarnings } = useCart();
@@ -21,6 +22,7 @@ const Checkout = () => {
     const [appliedCoupon, setAppliedCoupon] = useState(null);
     const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
     const navigate = useNavigate();
+    const hasTrackedBeginCheckoutRef = useRef(false);
 
     // ── Shipping Options ─────────────────────────────────────────
     const SHIPPING_OPTIONS = [
@@ -253,6 +255,17 @@ const Checkout = () => {
     const totalDiscount = roundToTwo((bundleDiscounts || 0) + couponDiscount);
     const taxableBase = Math.max(0, roundToTwo(subtotal - totalDiscount)); // base on which GST applies
     const { cgst, sgst, gst, grandTotal: totalAmount } = calculateTaxAndTotals(taxableBase, activeShipping.cost);
+
+    useEffect(() => {
+        if (!hasTrackedBeginCheckoutRef.current && selectedItems.length > 0) {
+            hasTrackedBeginCheckoutRef.current = true;
+            trackBeginCheckout({
+                items: selectedItems,
+                value: totalAmount,
+                coupon: appliedCoupon?.code || '',
+            });
+        }
+    }, [selectedItems, totalAmount, appliedCoupon?.code]);
 
     const handleApplyCoupon = async () => {
         if (!couponCode) return;

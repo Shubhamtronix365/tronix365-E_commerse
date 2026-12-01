@@ -22,6 +22,7 @@ import client from '../api/client';
 import { getImageUrl } from '../utils/imageUtils';
 import GoogleCustomerReviewsOptIn from '../components/GoogleCustomerReviewsOptIn';
 import { formatOrderDateTime } from '../utils/orderUtils';
+import { trackPurchase } from '../utils/analytics';
 
 const PaymentStatus = () => {
     const [searchParams] = useSearchParams();
@@ -60,12 +61,18 @@ const PaymentStatus = () => {
         fetchOrderDetails();
     }, [txnid]);
 
-    // Clear cart on success
+    // Clear cart & track confirmed purchase conversion (deduplicated by txnid)
     useEffect(() => {
         if (isSuccess) {
             clearCart();
         }
     }, [isSuccess]);
+
+    useEffect(() => {
+        if (isSuccess && order) {
+            trackPurchase(order);
+        }
+    }, [isSuccess, order]);
 
     // Handle Payment Retry
     const handleRetryPayment = async () => {

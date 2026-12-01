@@ -7,6 +7,7 @@ import { Trash2, Plus, Minus, ArrowRight, ShoppingBag, Truck, Zap, Store } from 
 import { motion } from 'framer-motion';
 import { getImageUrl } from '../utils/imageUtils';
 import { calculateTaxAndTotals, formatCurrency, formatPrice } from '../utils/priceUtils';
+import { trackViewCart } from '../utils/analytics';
 
 /**
  * Resilient Cart Quantity Stepper:
@@ -192,6 +193,14 @@ const Cart = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const [recoveryBanner, setRecoveryBanner] = useState(null);
+    const hasTrackedViewCartRef = useRef(false);
+
+    useEffect(() => {
+        if (!hasTrackedViewCartRef.current && cartItems.length > 0) {
+            hasTrackedViewCartRef.current = true;
+            trackViewCart(cartItems, cartTotal);
+        }
+    }, [cartItems, cartTotal]);
 
     useEffect(() => {
         const searchParams = new URLSearchParams(location.search);
