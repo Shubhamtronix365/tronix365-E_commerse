@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
     X, Edit, Plus, Info, Tag, Boxes, Package, List, DollarSign, 
     Image as ImageIcon, Loader, Save, Factory, Globe,
     Sliders, Trash2, ClipboardList, Sparkles, Star, ArrowLeft, ArrowRight, UploadCloud, Check
 } from 'lucide-react';
+import client from '../../api/client';
 import { getImageUrl } from '../../utils/imageUtils';
 import { slugify } from '../../utils/slugify';
 import { useCategories } from '../../hooks/useCategories';
@@ -24,6 +26,36 @@ const ProductModal = ({
     const { categories } = useCategories();
     const [specViewMode, setSpecViewMode] = useState('table'); // 'table' or 'textarea'
     const [imageUrlInput, setImageUrlInput] = useState('');
+    const [generatingSeo, setGeneratingSeo] = useState(false);
+
+    const handleAutoGenerateSeo = async () => {
+        const title = (newProduct.title || '').trim();
+        if (!title) {
+            toast.error('Please enter a product title first');
+            return;
+        }
+        setGeneratingSeo(true);
+        try {
+            const res = await client.post('/products/generate-seo-description', {
+                title,
+                category: newProduct.category || undefined,
+                specs: newProduct.specs || undefined,
+                use_ai: true,
+            });
+            if (res.data?.description) {
+                setNewProduct((prev) => ({ ...prev, description: res.data.description }));
+                toast.success(
+                    res.data.source === 'gemini'
+                        ? 'AI SEO description generated!'
+                        : 'SEO description generated from specs!'
+                );
+            }
+        } catch (err) {
+            toast.error(err?.response?.data?.detail || 'Failed to generate SEO description');
+        } finally {
+            setGeneratingSeo(false);
+        }
+    };
 
     const currentImages = Array.isArray(newProduct.images) && newProduct.images.length > 0
         ? newProduct.images.filter(img => typeof img === 'string' && img.trim().length > 0)
@@ -732,10 +764,32 @@ const ProductModal = ({
                                     </h3>
 
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-300 mb-1.5 pl-1">Description</label>
+                                        <div className="flex items-center justify-between mb-1.5 pl-1">
+                                            <label className="block text-sm font-medium text-gray-300">
+                                                Description <span className="text-xs text-gray-500 font-normal">(auto-filled if left blank)</span>
+                                            </label>
+                                            <button
+                                                type="button"
+                                                onClick={handleAutoGenerateSeo}
+                                                disabled={generatingSeo}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-500/30 transition-all disabled:opacity-50"
+                                            >
+                                                {generatingSeo ? (
+                                                    <>
+                                                        <Loader size={12} className="animate-spin" />
+                                                        <span>Generating...</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Sparkles size={12} />
+                                                        <span>Auto-Generate SEO</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                        </div>
                                         <textarea
                                             rows="3"
-                                            placeholder="Detailed description of the product..."
+                                            placeholder="Detailed SEO description of the product (or click Auto-Generate SEO)..."
                                             value={newProduct.description || ''}
                                             onChange={(e) => setNewProduct({ ...newProduct, description: e.target.value })}
                                             className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-600 focus:border-tronix-primary focus:ring-1 focus:ring-tronix-primary focus:bg-white/5 transition-all outline-none resize-none custom-scrollbar text-sm"

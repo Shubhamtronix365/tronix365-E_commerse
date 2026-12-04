@@ -210,30 +210,67 @@ function loadCatalogProducts($pdo, $apiUrl) {
     return is_array($products) ? $products : [];
 }
 
+function loadCatalogCategories($pdo, $apiUrl) {
+    $cats = [];
+    if ($pdo) {
+        try {
+            $stmt = $pdo->query("SELECT name FROM categories WHERE is_active = TRUE ORDER BY sort_order ASC, name ASC");
+            $rows = $stmt->fetchAll();
+            foreach ($rows as $r) {
+                $slug = phpNormalize($r['name'] ?? '');
+                if ($slug !== '') {
+                    $cats[] = "/category/$slug";
+                }
+            }
+        } catch (Throwable $e) {
+            $cats = [];
+        }
+    }
+    if (empty($cats)) {
+        $response = fetchUrl("$apiUrl/categories", 4.0);
+        if ($response) {
+            $decoded = json_decode($response, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $c) {
+                    $name = is_string($c) ? $c : ($c['name'] ?? ($c['category'] ?? ''));
+                    $slug = phpNormalize($name);
+                    if ($slug !== '') {
+                        $cats[] = "/category/$slug";
+                    }
+                }
+            }
+        }
+    }
+    if (empty($cats)) {
+        return [
+            '/category/development-boards',
+            '/category/sensors',
+            '/category/modules',
+            '/category/motors',
+            '/category/battery',
+            '/category/displays',
+            '/category/relays',
+            '/category/led',
+            '/category/wheels',
+            '/category/socket',
+            '/category/connector',
+            '/category/keypad',
+            '/category/switches',
+            '/category/cables',
+            '/category/miscellaneous',
+            '/category/other',
+        ];
+    }
+    return array_values(array_unique($cats));
+}
+
 // DYNAMIC SITEMAP INTERCEPTION (Queries Neon DB directly to avoid Render timeouts)
 if ($path === 'sitemap.xml') {
     header("Content-Type: application/xml; charset=utf-8");
     $products = loadCatalogProducts($pdo, $apiUrl);
     
     $staticRoutes = ['', '/shop', '/categories', '/blogs', '/tower-orders', '/about', '/contact', '/terms', '/privacy', '/return-refund'];
-    $categoryRoutes = [
-        '/category/development-boards',
-        '/category/sensors',
-        '/category/modules',
-        '/category/motors',
-        '/category/battery',
-        '/category/displays',
-        '/category/relays',
-        '/category/led',
-        '/category/wheels',
-        '/category/socket',
-        '/category/connector',
-        '/category/keypad',
-        '/category/switches',
-        '/category/cables',
-        '/category/miscellaneous',
-        '/category/other'
-    ];
+    $categoryRoutes = loadCatalogCategories($pdo, $apiUrl);
     
     $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
     $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
@@ -395,6 +432,107 @@ if ($cleanPath === '/e-commerse' || $cleanPath === '/e-commerse/') {
     $url = "https://www.tronix365.in/e-commerse/";
 }
 $extraHead = "";
+$ssrBody = "";
+
+function buildProductSsrBody($product, $baseUrl, $canonicalUrl, $imageUrl, $descRaw, $sku) {
+    $name = escapeMeta($product['title'] ?? '');
+    $cat = trim((string)($product['category'] ?? 'Electronics')) ?: 'Electronics';
+    $catSlug = phpNormalize($cat);
+    $catLink = "$baseUrl/category/$catSlug";
+    $price = isset($product['price']) ? number_format((float)$product['price'], 2, '.', '') : '0.00';
+    $stock = isset($product['stock']) ? (int)$product['stock'] : 0;
+    $stockLabel = $stock > 0 ? 'In Stock' : 'Out of Stock';
+
+    $html = "<main style=\"background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px;max-width:1100px;margin:0 auto;\">\n"
+        . "  <nav aria-label=\"Breadcrumb\"><a href=\"" . escapeMeta("$baseUrl/") . "\">Home</a> &gt; "
+        . "<a href=\"" . escapeMeta($catLink) . "\">" . escapeMeta($cat) . "</a> &gt; "
+        . "<span>$name</span></nav>\n"
+        . "  <h1>$name</h1>\n"
+        . "  <img src=\"" . escapeMeta($imageUrl) . "\" alt=\"$name\" width=\"400\" height=\"400\" />\n"
+        . "  <p><strong>Price:</strong> &#8377;$price INR | <strong>Availability:</strong> $stockLabel | <strong>SKU:</strong> " . escapeMeta($sku) . "</p>\n"
+        . "  <section><h2>Product Description</h2><p>" . escapeMeta($descRaw) . "</p></section>\n";
+
+    $specs = $product['specs'] ?? null;
+    if (is_string($specs)) {
+        $decodedSpecs = json_decode($specs, true);
+        if (is_array($decodedSpecs)) {
+            $specs = $decodedSpecs;
+        }
+    }
+    if (is_array($specs) && !empty($specs)) {
+        $rows = '';
+        foreach ($specs as $k => $v) {
+            if (is_array($v)) {
+                $sk = $v['key'] ?? ($v[0] ?? '');
+                $sv = $v['value'] ?? ($v[1] ?? '');
+            } else {
+                $sk = $k;
+                $sv = $v;
+            }
+            if ($sk !== '' && $sv !== '') {
+                $rows .= "<tr><th>" . escapeMeta((string)$sk) . "</th><td>" . escapeMeta((string)$sv) . "</td></tr>\n";
+            }
+        }
+        if ($rows !== '') {
+            $html .= "  <section><h2>Technical Specifications</h2><table><tbody>\n$rows</tbody></table></section>\n";
+        }
+    }
+
+    $html .= "  <section><h2>Delivery &amp; Returns</h2><p>Next-day delivery in Pune (411xxx). Express delivery across India in 2–5 business days. 5-day return policy.</p></section>\n"
+        . "  <p><a href=\"" . escapeMeta($canonicalUrl) . "\">$name</a> | <a href=\"" . escapeMeta("$baseUrl/shop") . "\">Browse All Components</a></p>\n"
+        . "</main>";
+    return $html;
+}
+
+function loadFastSsrProducts($pdo) {
+    if ($pdo) {
+        try {
+            $stmt = $pdo->query("SELECT title, category, price, stock FROM products WHERE COALESCE(is_price_pending, FALSE) = FALSE AND price > 0 ORDER BY id DESC LIMIT 120");
+            $rows = $stmt->fetchAll();
+            if (is_array($rows) && !empty($rows)) {
+                return $rows;
+            }
+        } catch (Throwable $e) {
+            // Fall through to fast disk JSON
+        }
+    }
+    $jsonPath = __DIR__ . '/products_metadata.json';
+    if (file_exists($jsonPath)) {
+        $data = json_decode(file_get_contents($jsonPath), true);
+        if (is_array($data)) {
+            return $data;
+        }
+    }
+    return [];
+}
+
+function buildCatalogSsrBody($heading, $summary, $baseUrl, $products, $categorySlugFilter = null) {
+    $itemsHtml = '';
+    $count = 0;
+    foreach ($products as $p) {
+        $pTitle = trim((string)($p['title'] ?? ''));
+        if ($pTitle === '') continue;
+        $pCat = trim((string)($p['category'] ?? ''));
+        if ($categorySlugFilter !== null && phpNormalize($pCat) !== $categorySlugFilter) {
+            continue;
+        }
+        $slug = phpNormalize($pTitle);
+        if ($slug === '') continue;
+        $price = isset($p['price']) ? number_format((float)$p['price'], 2, '.', '') : '';
+        $priceStr = $price !== '' ? " — &#8377;$price" : '';
+        $itemsHtml .= "    <li><a href=\"" . escapeMeta("$baseUrl/product/$slug") . "\">" . escapeMeta($pTitle) . "$priceStr</a></li>\n";
+        $count++;
+        if ($count >= 48) break;
+    }
+
+    $listBlock = $itemsHtml !== '' ? "  <section><h2>Products</h2><ul>\n$itemsHtml  </ul></section>\n" : "";
+    return "<main style=\"background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px;max-width:1100px;margin:0 auto;\">\n"
+        . "  <nav><a href=\"" . escapeMeta("$baseUrl/") . "\">Home</a> | <a href=\"" . escapeMeta("$baseUrl/shop") . "\">Shop</a> | <a href=\"" . escapeMeta("$baseUrl/categories") . "\">Categories</a> | <a href=\"" . escapeMeta("$baseUrl/blogs") . "\">Blogs</a></nav>\n"
+        . "  <h1>" . escapeMeta($heading) . "</h1>\n"
+        . "  <p>" . escapeMeta($summary) . "</p>\n"
+        . $listBlock
+        . "</main>";
+}
 
 // Helper to sanitize text for meta tags
 function escapeMeta($text) {
@@ -485,7 +623,8 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
         }
     }
 
-    // 2. Fallback: Load product locally from metadata JSON
+    // 2. Fallback: Exact match in local metadata JSON
+    $jsonData = null;
     if (!$product) {
         $jsonPath = __DIR__ . '/products_metadata.json';
         if (file_exists($jsonPath)) {
@@ -509,35 +648,36 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
                         }
                     }
                 }
-                // Fuzzy keyword search fallback for legacy URLs
-                if (!$product && !$isId) {
-                    $terms = array_filter(explode('-', $slugOrId), function($t) { return strlen($t) >= 3; });
-                    if (!empty($terms)) {
-                        foreach ($jsonData as $item) {
-                            $itemSlug = $item['slug'] ?? '';
-                            $matchedCount = 0;
-                            foreach ($terms as $t) {
-                                if (strpos($itemSlug, $t) !== false) {
-                                    $matchedCount++;
-                                }
-                            }
-                            if ($matchedCount === count($terms)) {
-                                $product = $item;
-                                break;
-                            }
-                        }
-                    }
-                }
             }
         }
     }
 
-    // 3. Fallback: Fetch via FastAPI backend cURL
+    // 3. Fallback: Fetch live product from FastAPI backend before attempting fuzzy matching
     if (!$product) {
         $fetchUrl = $isId ? "$apiUrl/products/$slugOrId" : "$apiUrl/products/slug/$slugOrId";
         $response = fetchUrl($fetchUrl, 5.0);
         if ($response) {
             $product = json_decode($response, true);
+        }
+    }
+
+    // 4. Last resort: Fuzzy keyword match in local metadata JSON for legacy URLs
+    if (!$product && !$isId && is_array($jsonData)) {
+        $terms = array_filter(explode('-', $slugOrId), function($t) { return strlen($t) >= 3; });
+        if (!empty($terms)) {
+            foreach ($jsonData as $item) {
+                $itemSlug = $item['slug'] ?? '';
+                $matchedCount = 0;
+                foreach ($terms as $t) {
+                    if (strpos($itemSlug, $t) !== false) {
+                        $matchedCount++;
+                    }
+                }
+                if ($matchedCount === count($terms)) {
+                    $product = $item;
+                    break;
+                }
+            }
         }
     }
     
@@ -757,6 +897,7 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
         
         $extraHead .= "\n<script type=\"application/ld+json\">" . json_encode($productSchema) . "</script>";
         $extraHead .= "\n<script type=\"application/ld+json\">" . json_encode($breadcrumbSchema) . "</script>";
+        $ssrBody = buildProductSsrBody($product, $baseUrl, $url, $image, $descRaw, $sku);
     } else {
         // Product Not Found -> True HTTP 404 status (prevents Soft 404 in Search Console)
         http_response_code(404);
@@ -764,6 +905,7 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
         $description = "The requested electronic component could not be found or has been discontinued at Tronix365.";
         $robotsDirective = "noindex, follow";
         $includeCanonical = false;
+        $ssrBody = "<main style=\"background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px;max-width:900px;margin:0 auto;\"><h1>Product Not Found</h1><p>" . escapeMeta($description) . "</p><p><a href=\"" . escapeMeta("$baseUrl/shop") . "\">Browse All Products</a></p></main>";
     }
 } else if (preg_match('/^category\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
     // Category Page
@@ -918,10 +1060,15 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
         ]
     ];
     $extraHead .= "\n<script type=\"application/ld+json\">" . json_encode($catBreadcrumb) . "</script>";
+    $ssrCatHeading = isset($categorySeo[$catSlug]) ? $categorySeo[$catSlug]['title'] : ucwords(str_replace('-', ' ', $catSlug));
+    $ssrBody = buildCatalogSsrBody($ssrCatHeading, $description, $baseUrl, loadFastSsrProducts($pdo), $catSlug);
 } else if ($path === 'shop') {
     $url = "$baseUrl/shop";
     $title = "Shop Electronic Components Online | Tronix365";
     $description = "Browse our full catalog of microcontrollers, IoT boards, sensors, motors, and robotics parts. Filter by category, price, and search term.";
+    $ssrBody = buildCatalogSsrBody("Shop Electronic Components Online | Tronix365", $description, $baseUrl, loadFastSsrProducts($pdo));
+} else if ($path === '' || $path === 'index.php') {
+    $ssrBody = buildCatalogSsrBody("Tronix365 — Buy Electronic Components, Arduino, ESP32 & Sensors Online India", $description, $baseUrl, loadFastSsrProducts($pdo));
 } else if ($path === 'categories') {
     $url = "$baseUrl/categories";
     $title = "Browse Components Categories | Tronix365";
@@ -1005,6 +1152,11 @@ $metaReplacement = "
 
 // Inject meta replacement inside head
 $html = str_replace('<head>', "<head>" . $metaReplacement, $html);
+
+// Inject semantic SSR fallback inside #root (replaced by React on mount)
+if ($ssrBody !== '') {
+    $html = str_replace('<div id="root"></div>', '<div id="root">' . $ssrBody . '</div>', $html);
+}
 
 // 6. Output modified HTML
 echo $html;

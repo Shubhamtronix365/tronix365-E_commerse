@@ -1,12 +1,14 @@
 import os
 import re
-from typing import List, Optional
+from typing import Any, List, Optional
 from fastapi import APIRouter, HTTPException, Depends, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 from sqlalchemy.exc import IntegrityError
 from fastapi_cache import FastAPICache
 from fastapi_cache.decorator import cache
+from starlette.concurrency import run_in_threadpool
 
 from database import get_db
 from models import (
@@ -24,10 +26,18 @@ from models import (
 )
 from deps import get_current_admin
 from services.media_service import is_cloudinary_enabled, upload_to_cloudinary
+from services.seo_service import build_local_seo_description, generate_seo_description
 from logging_config import get_logger
 
 logger = get_logger("product")
 router = APIRouter(tags=["Products"])
+
+
+class SeoDescriptionRequest(BaseModel):
+    title: str
+    category: Optional[str] = None
+    specs: Optional[Any] = None
+    use_ai: bool = True
 
 
 def _normalize_product_image(img_val: Optional[str]) -> Optional[str]:
@@ -419,6 +429,25 @@ async def get_product_by_slug(slug: str, db: Session = Depends(get_db)):
     return found_product
 
 
+@router.post("/products/generate-seo-description")
+async def generate_product_seo_description(
+    payload: SeoDescriptionRequest,
+    current_admin: UserDB = Depends(get_current_admin),
+):
+    """Admin-only helper to generate an SEO-optimized product description."""
+    title = (payload.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Product title is required.")
+    description, source = await run_in_threadpool(
+        generate_seo_description,
+        title,
+        payload.category,
+        payload.specs,
+        payload.use_ai,
+    )
+    return {"description": description, "source": source}
+
+
 @router.post("/products", response_model=Product, status_code=201)
 async def create_product(
     product: ProductCreate,
@@ -426,6 +455,15 @@ async def create_product(
     current_admin: UserDB = Depends(get_current_admin),
 ):
     product_dict = product.dict()
+
+    # Ensure every new product has a non-thin SEO description for indexing
+    raw_desc = (product_dict.get("description") or "").strip()
+    if len(raw_desc) < 30:
+        product_dict["description"] = build_local_seo_description(
+            product_dict.get("title", ""),
+            category=product_dict.get("category"),
+            specs=product_dict.get("specs"),
+        )
     # Multi-image normalization & primary cover synchronization
     raw_images = product_dict.get("images")
     if raw_images and isinstance(raw_images, list):
