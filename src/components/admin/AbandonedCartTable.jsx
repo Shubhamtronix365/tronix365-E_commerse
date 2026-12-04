@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import { ShoppingBag, Send, MailCheck, AlertCircle, Search, RefreshCw, Clock, DollarSign, Users, Trash2, CheckSquare } from 'lucide-react';
+import { ShoppingBag, Send, MailCheck, AlertCircle, Search, RefreshCw, Clock, DollarSign, Users, Trash2, CheckSquare, Phone, Copy, MessageCircle } from 'lucide-react';
 import client from '../../api/client';
 import { getImageUrl } from '../../utils/imageUtils';
 import Image from '../common/Image';
@@ -33,10 +33,12 @@ const AbandonedCartTable = ({ onRefreshStats }) => {
     }, []);
 
     const filteredCarts = (data.carts || []).filter((c) => {
+        const q = searchQuery.toLowerCase().trim();
         const matchesQuery =
-            !searchQuery ||
-            c.customer_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            c.customer_email?.toLowerCase().includes(searchQuery.toLowerCase());
+            !q ||
+            c.customer_name?.toLowerCase().includes(q) ||
+            c.customer_email?.toLowerCase().includes(q) ||
+            c.customer_phone?.toLowerCase().includes(q);
 
         const matchesStatus =
             filterStatus === 'all' ||
@@ -45,6 +47,25 @@ const AbandonedCartTable = ({ onRefreshStats }) => {
 
         return matchesQuery && matchesStatus;
     });
+
+    const handleCopyPhone = (phone) => {
+        if (!phone) return;
+        navigator.clipboard.writeText(phone);
+        toast.success(`Copied ${phone}`);
+    };
+
+    const getWhatsAppUrl = (phone, customerName) => {
+        const digits = String(phone || '').replace(/\D/g, '');
+        if (!digits) return null;
+        let waNumber = digits;
+        if (digits.length === 10) {
+            waNumber = `91${digits}`;
+        } else if (digits.length === 11 && digits.startsWith('0')) {
+            waNumber = `91${digits.slice(1)}`;
+        }
+        const message = `Hi ${customerName || 'there'}, we noticed you left some electronic components in your Tronix365 cart. Need any help completing your order? Use code RECOVER5 for 5% off: https://www.tronix365.in/e-commerse/cart`;
+        return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
+    };
 
     const handleToggleSelect = (userId) => {
         setSelectedUserIds(prev =>
@@ -217,7 +238,7 @@ const AbandonedCartTable = ({ onRefreshStats }) => {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
                         <input
                             type="text"
-                            placeholder="Search by customer or email..."
+                            placeholder="Search by customer, email, or phone..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-tronix-primary transition-colors"
@@ -402,8 +423,37 @@ const AbandonedCartTable = ({ onRefreshStats }) => {
                                         <td className="p-4">
                                             <p className="font-semibold text-white">{cart.customer_name}</p>
                                             <p className="text-xs text-gray-400">{cart.customer_email}</p>
-                                            {cart.customer_phone && (
-                                                <p className="text-[11px] text-gray-500">{cart.customer_phone}</p>
+                                            {cart.customer_phone ? (
+                                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                                    <a
+                                                        href={`tel:${cart.customer_phone}`}
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/20 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+                                                        title={`Call ${cart.customer_phone}`}
+                                                    >
+                                                        <Phone size={11} />
+                                                        <span>{cart.customer_phone}</span>
+                                                    </a>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleCopyPhone(cart.customer_phone)}
+                                                        className="p-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                                                        title="Copy mobile number"
+                                                    >
+                                                        <Copy size={11} />
+                                                    </button>
+                                                    <a
+                                                        href={getWhatsAppUrl(cart.customer_phone, cart.customer_name)}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                                                        title="Message on WhatsApp"
+                                                    >
+                                                        <MessageCircle size={11} />
+                                                        <span>WhatsApp</span>
+                                                    </a>
+                                                </div>
+                                            ) : (
+                                                <p className="mt-1 text-[11px] text-gray-500 italic">No mobile number on file</p>
                                             )}
                                         </td>
 

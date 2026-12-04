@@ -64,7 +64,7 @@ const UserDashboard = () => {
 
     // Profile Edit State
     const [isEditing, setIsEditing] = useState(false);
-    const [editForm, setEditForm] = useState({ full_name: '', password: '', profile_picture: '' });
+    const [editForm, setEditForm] = useState({ full_name: '', phone: '', password: '', profile_picture: '' });
     const [uploadingImage, setUploadingImage] = useState(false);
     const [updating, setUpdating] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -276,7 +276,7 @@ const UserDashboard = () => {
 
     const handleEditToggle = () => {
         setIsEditing(!isEditing);
-        setEditForm({ full_name: user?.full_name || '', password: '', profile_picture: user?.profile_picture || '' });
+        setEditForm({ full_name: user?.full_name || '', phone: user?.phone || '', password: '', profile_picture: user?.profile_picture || '' });
     };
 
     const handleImageUpload = async (e) => {
@@ -306,6 +306,7 @@ const UserDashboard = () => {
         try {
             const payload = {};
             if (editForm.full_name !== user?.full_name) payload.full_name = editForm.full_name;
+            if ((editForm.phone || '') !== (user?.phone || '')) payload.phone = editForm.phone.trim();
             if (editForm.password) payload.password = editForm.password;
             if (editForm.profile_picture !== user?.profile_picture) payload.profile_picture = editForm.profile_picture;
 

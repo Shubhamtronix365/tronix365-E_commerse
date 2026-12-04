@@ -14,8 +14,8 @@ const Wishlist = () => {
     const { wishlistItems, removeFromWishlist } = useWishlist();
     const { addToCart } = useCart();
 
-    const handleMoveToCart = (product) => {
-        const success = addToCart(product);
+    const handleMoveToCart = async (product) => {
+        const success = await addToCart(product);
         if (success) {
             removeFromWishlist(product.id);
             toast.success(`Moved ${product.title} to cart`);

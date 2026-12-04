@@ -146,7 +146,8 @@ Tronix365 is a state-of-the-art, full-stack e-commerce web application engineere
   - Anti-spam safeguard: stamps items with `abandoned_email_sent_at` and automatically resets upon customer cart interaction (`add_to_cart`, `update_cart_item`, `merge_cart`).
   - Sends branded HTML recovery reminder emails via Brevo with item thumbnails, quantities, subtotal, and 1-click cart resume CTA.
   - Mandatory dual-recipient compliance (`shubham.tronix365@gmail.com`) and audit logged into `EmailLogDB`.
-  - Admin Dashboard "Abandoned Carts" management tab with real-time pending badges, customer search, pending/sent filters, **multi-select checkboxes with "Select All"**, **bulk email reminders**, and **single / bulk cart deletion controls**.
+  - Admin Dashboard "Abandoned Carts" management tab with real-time pending badges, customer/email/mobile search, pending/sent filters, **multi-select checkboxes with "Select All"**, **bulk email reminders**, **single / bulk cart deletion controls**, and **direct marketing outreach** (`tel:` call link, 1-click Copy, and prefilled WhatsApp recovery link resolved across `UserDB.phone`, `AddressDB`, `OrderDB`, and `TowerOrderDB`).
+  - **2-Touch Mobile Number Capture for Google OAuth Users (`MobileCaptureModal.jsx`)**: Skippable post-login prompt + required capture before adding items to cart (`CartContext.jsx`) + silent checkout blur auto-sync (`Checkout.jsx`) and Signup/Profile support so every abandoned cart includes a contactable mobile number.
   - **Storefront Cart Sync**: Whenever a customer removes an item or clears their shopping cart on the storefront, items are immediately deleted from `CartItemDB`, permanently removing empty carts from the admin recovery queue.
   - CLI / Cron background runner (`backend/scripts/abandoned_cart_check.py`) for automated background execution.
 - **Instant GST Tax Invoice & Reimbursement PDF Generator**:

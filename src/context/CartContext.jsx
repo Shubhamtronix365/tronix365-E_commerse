@@ -12,7 +12,7 @@ export const useCart = () => {
 };
 
 export const CartProvider = ({ children }) => {
-    const { isAuthenticated, user, token } = useAuth();
+    const { isAuthenticated, user, requestPhoneNumber } = useAuth();
     const [cartItems, setCartItems] = useState(() => {
         const savedCart = localStorage.getItem('tronix365_cart');
         return savedCart ? JSON.parse(savedCart) : [];
@@ -139,6 +139,11 @@ export const CartProvider = ({ children }) => {
             return false;
         }
 
+        if (isAuthenticated && user && !user.phone && user.role !== 'admin' && user.role !== 'blog_author') {
+            const saved = await requestPhoneNumber({ required: true });
+            if (!saved) return false;
+        }
+
         if (isAuthenticated) {
             try {
                 const response = await client.post('/cart', {
@@ -191,6 +196,11 @@ export const CartProvider = ({ children }) => {
         if (!isAuthenticated) {
             toast.error("Please login to add bundles");
             return false;
+        }
+
+        if (user && !user.phone && user.role !== 'admin' && user.role !== 'blog_author') {
+            const saved = await requestPhoneNumber({ required: true });
+            if (!saved) return false;
         }
 
         try {

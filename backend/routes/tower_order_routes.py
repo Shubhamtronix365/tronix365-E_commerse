@@ -21,6 +21,7 @@ from models import (
     UserDB,
 )
 from deps import get_current_user, get_current_admin
+from utils import normalize_phone
 from email_utils import (
     send_tower_order_inquiry_email,
     send_tower_order_quotation_email,
@@ -42,6 +43,7 @@ async def create_tower_order(
     Step 1: Customer places a tower order (B2B bulk sourcing).
     """
     user_id = None
+    user_obj = None
     auth_header = request.headers.get("authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header.split(" ")[1]
@@ -123,6 +125,10 @@ async def create_tower_order(
     )
 
     db.add(new_order)
+    if user_obj and not user_obj.phone:
+        synced_phone = normalize_phone(order_data.customer_phone)
+        if synced_phone:
+            user_obj.phone = synced_phone
     db.commit()
     db.refresh(new_order)
 

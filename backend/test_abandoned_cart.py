@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 from main import app
 from database import SessionLocal, Base, engine
-from models import UserDB, ProductDB, CartItemDB, OrderDB
+from models import UserDB, ProductDB, CartItemDB, OrderDB, AddressDB
 import auth
 from email_utils import send_abandoned_cart_email
 
@@ -120,6 +120,35 @@ def test_admin_abandoned_carts_api(db):
     assert user_cart is not None
     assert user_cart["customer_email"] == "abandoned_tester@example.com"
     assert user_cart["reminder_sent"] is False
+
+    # Verify customer_phone resolves from AddressDB fallback when UserDB.phone is unset
+    test_user.phone = None
+    existing_addr = db.query(AddressDB).filter(AddressDB.user_id == test_user.id).first()
+    if not existing_addr:
+        existing_addr = AddressDB(
+            user_id=test_user.id,
+            label="Home",
+            full_name="Abandoned Tester",
+            phone="9876543210",
+            address_line="123 Tech Park",
+            city="Pune",
+            state="Maharashtra",
+            pincode="411001",
+            is_default=True,
+        )
+        db.add(existing_addr)
+    else:
+        existing_addr.phone = "9876543210"
+    db.commit()
+
+    response_with_phone = client.get("/admin/abandoned-carts?hours_threshold=1", headers=headers)
+    assert response_with_phone.status_code == 200
+    cart_with_phone = next(
+        (c for c in response_with_phone.json()["carts"] if c["user_id"] == test_user.id),
+        None,
+    )
+    assert cart_with_phone is not None
+    assert cart_with_phone["customer_phone"] == "9876543210"
 
 def test_admin_single_reminder_and_antispam(db):
     """Test triggering a single reminder updates abandoned_email_sent_at."""

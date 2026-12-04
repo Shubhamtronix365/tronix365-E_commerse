@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 
 const AuthContext = createContext();
@@ -15,6 +15,12 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [token, setToken] = useState(localStorage.getItem('tronix_token'));
     const [isLoading, setIsLoading] = useState(true);
+    const [phonePrompt, setPhonePrompt] = useState({ open: false, required: false });
+    const phonePromptResolverRef = useRef(null);
+    const userRef = useRef(user);
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
 
     // Synchronize axios headers and load/verify user profile
     useEffect(() => {
@@ -89,13 +95,13 @@ export const AuthProvider = ({ children }) => {
                 return { success: true, otpRequired: true, email: response.data.email };
             }
             
-            const { access_token, refresh_token, user_name, role } = response.data;
+            const { access_token, refresh_token, user_name, role, phone } = response.data;
             
             setToken(access_token);
             if (refresh_token) {
                 localStorage.setItem('tronix_refresh_token', refresh_token);
             }
-            const userData = { email, full_name: user_name, role };
+            const userData = { email, full_name: user_name, role, phone: phone || null };
             setUser(userData);
             localStorage.setItem('tronix_user', JSON.stringify(userData));
             
@@ -126,17 +132,17 @@ export const AuthProvider = ({ children }) => {
     const loginWithGoogle = async (credential) => {
         try {
             const response = await axios.post('/auth/google', { credential });
-            const { access_token, refresh_token, user_name, role, email } = response.data;
+            const { access_token, refresh_token, user_name, role, email, phone } = response.data;
             
             setToken(access_token);
             if (refresh_token) {
                 localStorage.setItem('tronix_refresh_token', refresh_token);
             }
-            const userData = { email, full_name: user_name, role };
+            const userData = { email, full_name: user_name, role, phone: phone || null };
             setUser(userData);
             localStorage.setItem('tronix_user', JSON.stringify(userData));
             
-            return { success: true };
+            return { success: true, needsPhone: !phone };
         } catch (error) {
             return { 
                 success: false, 
@@ -146,17 +152,99 @@ export const AuthProvider = ({ children }) => {
     };
 
     const loginWithOTPResponse = (otpResponseData) => {
-        const { access_token, refresh_token, user_name, role, email } = otpResponseData;
+        const { access_token, refresh_token, user_name, role, email, phone } = otpResponseData;
         setToken(access_token);
         if (refresh_token) {
             localStorage.setItem('tronix_refresh_token', refresh_token);
         }
-        const userData = { email, full_name: user_name, role };
+        const userData = { email, full_name: user_name, role, phone: phone || null };
         setUser(userData);
         localStorage.setItem('tronix_user', JSON.stringify(userData));
     };
 
+    const updateUserPhone = useCallback(async (rawPhone) => {
+        const cleaned = String(rawPhone || '').trim();
+        const digits = cleaned.replace(/\D/g, '');
+        if (digits.length < 10) {
+            return { success: false, message: 'Please enter a valid 10-digit mobile number.' };
+        }
+
+        const formatted = cleaned.startsWith('+') ? `+${digits}` : digits;
+        try {
+            const response = await axios.put('/profile', { phone: formatted });
+            setUser(response.data);
+            localStorage.setItem('tronix_user', JSON.stringify(response.data));
+            return { success: true, user: response.data };
+        } catch (error) {
+            return {
+                success: false,
+                message: error.response?.data?.detail || 'Failed to save mobile number.',
+            };
+        }
+    }, []);
+
+    const requestPhoneNumber = useCallback(({ required = false } = {}) => {
+        const activeUser = userRef.current;
+        if (!activeUser || activeUser.phone || activeUser.role === 'admin' || activeUser.role === 'blog_author') {
+            return Promise.resolve(true);
+        }
+
+        if (!required) {
+            try {
+                const skipKey = `tronix_phone_skipped_${activeUser.email || 'user'}`;
+                if (sessionStorage.getItem(skipKey) === '1') {
+                    return Promise.resolve(false);
+                }
+            } catch {
+                // ignore storage issues
+            }
+        }
+
+        if (phonePromptResolverRef.current) {
+            phonePromptResolverRef.current(false);
+            phonePromptResolverRef.current = null;
+        }
+
+        return new Promise((resolve) => {
+            phonePromptResolverRef.current = resolve;
+            setPhonePrompt({ open: true, required });
+        });
+    }, []);
+
+    const completePhonePrompt = useCallback(async (rawPhone) => {
+        const result = await updateUserPhone(rawPhone);
+        if (result.success) {
+            setPhonePrompt({ open: false, required: false });
+            if (phonePromptResolverRef.current) {
+                phonePromptResolverRef.current(true);
+                phonePromptResolverRef.current = null;
+            }
+        }
+        return result;
+    }, [updateUserPhone]);
+
+    const dismissPhonePrompt = useCallback(() => {
+        const activeUser = userRef.current;
+        if (!phonePrompt.required && activeUser?.email) {
+            try {
+                sessionStorage.setItem(`tronix_phone_skipped_${activeUser.email}`, '1');
+            } catch {
+                // ignore storage issues
+            }
+        }
+        setPhonePrompt({ open: false, required: false });
+        if (phonePromptResolverRef.current) {
+            phonePromptResolverRef.current(false);
+            phonePromptResolverRef.current = null;
+        }
+    }, [phonePrompt.required]);
+
     const logout = () => {
+        if (phonePromptResolverRef.current) {
+            phonePromptResolverRef.current(false);
+            phonePromptResolverRef.current = null;
+        }
+        setPhonePrompt({ open: false, required: false });
         setToken(null);
         setUser(null);
         localStorage.removeItem('tronix_user');
@@ -178,7 +266,12 @@ export const AuthProvider = ({ children }) => {
         signup,
         logout,
         setUser,
-        loginWithOTPResponse
+        loginWithOTPResponse,
+        updateUserPhone,
+        phonePrompt,
+        requestPhoneNumber,
+        completePhonePrompt,
+        dismissPhonePrompt
     };
 
     return (

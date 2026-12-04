@@ -89,3 +89,18 @@ def process_image(file_path: str) -> str:
     except Exception as e:
         print(f"Error optimizing image {file_path}: {e}")
         return file_path  # Return original if optimization fails
+
+
+def normalize_phone(phone: str | None) -> str | None:
+    """Trim whitespace and normalize a phone number string; return None if empty."""
+    if not phone:
+        return None
+    cleaned = str(phone).strip()
+    if not cleaned:
+        return None
+    # Collapse spaces/dashes/parentheses while preserving leading '+' and digits
+    has_plus = cleaned.startswith("+")
+    digits = re.sub(r"\D", "", cleaned)
+    if not digits:
+        return None
+    return f"+{digits}" if has_plus else digits

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, User, ArrowLeft, RefreshCw, Loader, Eye, EyeOff } from 'lucide-react';
+import { Mail, Lock, User, Phone, ArrowLeft, RefreshCw, Loader, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import client from '../api/client';
 import logo from '../assets/logo.webp';
@@ -20,6 +20,7 @@ const Signup = () => {
     const [formData, setFormData] = useState({
         full_name: '',
         email: prefilledEmail,
+        phone: '',
         password: '',
         confirmPassword: ''
     });
@@ -90,6 +91,12 @@ const Signup = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
+        const phoneDigits = formData.phone.replace(/\D/g, '');
+        if (phoneDigits.length < 10) {
+            toast.error("Please enter a valid 10-digit mobile number");
+            return;
+        }
+
         if (formData.password !== formData.confirmPassword) {
             toast.error("Passwords do not match");
             return;
@@ -101,7 +108,8 @@ const Signup = () => {
             const result = await signup({
                 email: formData.email,
                 password: formData.password,
-                full_name: formData.full_name
+                full_name: formData.full_name,
+                phone: formData.phone.trim()
             });
 
             if (result.success) {
@@ -338,6 +346,40 @@ const Signup = () => {
                                         className="block w-full pl-10 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-tronix-primary/50 focus:border-transparent transition-all placeholder:text-gray-600 text-sm"
                                         placeholder="Email address"
                                         value={formData.email}
+                                        onChange={handleChange}
+                                    />
+                                </div>
+
+                                <div className="relative group">
+                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400 group-focus-within:text-tronix-primary transition-colors">
+                                        <Phone size={18} />
+                                    </div>
+                                    <input
+                                        name="phone"
+                                        type="tel"
+                                        inputMode="numeric"
+                                        required
+                                        maxLength={15}
+                                        className="block w-full pl-10 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-tronix-primary/50 focus:border-transparent transition-all placeholder:text-gray-600 text-sm"
+                                        placeholder="Mobile Number (e.g. 9876543210)"
+                                        value={formData.phone}
+                                        onChange={handleChange}
+                                    />
+                                </div>
+
+                                <div className="relative group">
+                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400 group-focus-within:text-tronix-primary transition-colors">
+                                        <Phone size={18} />
+                                    </div>
+                                    <input
+                                        name="phone"
+                                        type="tel"
+                                        inputMode="numeric"
+                                        maxLength={15}
+                                        required
+                                        className="block w-full pl-10 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-tronix-primary/50 focus:border-transparent transition-all placeholder:text-gray-600 text-sm"
+                                        placeholder="Mobile Number (e.g. 9876543210)"
+                                        value={formData.phone}
                                         onChange={handleChange}
                                     />
                                 </div>

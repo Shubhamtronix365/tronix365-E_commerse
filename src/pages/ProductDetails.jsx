@@ -336,18 +336,19 @@ const ProductDetails = () => {
         }
     };
 
-    const handleAddToCart = (e) => {
+    const handleAddToCart = async (e) => {
         if (product.stock === 0) {
             toast.error('This product is currently out of stock');
             return;
         }
+        const buttonRect = e?.currentTarget?.getBoundingClientRect?.();
         const safeQty = Math.max(1, parseInt(quantity, 10) || 1);
         if (String(quantity) !== String(safeQty)) {
             setQuantity(safeQty);
         }
-        const success = addToCart(product, safeQty);
-        if (success) {
-            animateToCart(e.currentTarget.getBoundingClientRect());
+        const success = await addToCart(product, safeQty);
+        if (success && buttonRect) {
+            animateToCart(buttonRect);
         }
     };
 
@@ -680,7 +681,7 @@ const ProductDetails = () => {
                                         </button>
 
                                         <button
-                                            onClick={() => {
+                                            onClick={async () => {
                                                 if (product.stock === 0) {
                                                     toast.error('This product is currently out of stock');
                                                     return;
@@ -689,7 +690,7 @@ const ProductDetails = () => {
                                                 if (String(quantity) !== String(currentQty)) {
                                                     setQuantity(currentQty);
                                                 }
-                                                const success = addToCart(product, currentQty);
+                                                const success = await addToCart(product, currentQty);
                                                 if (success) {
                                                     navigate('/cart');
                                                 }
@@ -1078,7 +1079,7 @@ const ProductDetails = () => {
                                 </button>
 
                                 <button
-                                    onClick={() => {
+                                    onClick={async () => {
                                         if (product.stock === 0) {
                                             toast.error('This product is currently out of stock');
                                             return;
@@ -1087,7 +1088,7 @@ const ProductDetails = () => {
                                         if (String(quantity) !== String(currentQty)) {
                                             setQuantity(currentQty);
                                         }
-                                        const success = addToCart(product, currentQty);
+                                        const success = await addToCart(product, currentQty);
                                         if (success) {
                                             navigate('/cart');
                                         }

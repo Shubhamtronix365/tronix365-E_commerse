@@ -70,6 +70,7 @@ class UserDB(Base):
     email = Column(String, unique=True, index=True)
     hashed_password = Column(String)
     full_name = Column(String)
+    phone = Column(String, nullable=True)
     role = Column(String, default="user")  # 'admin' or 'user'
     is_active = Column(Boolean, default=True)
     is_2fa_enabled = Column(Boolean, default=False)
@@ -453,6 +454,7 @@ class LoginRequest(BaseModel):
 class UserBase(BaseModel):
     email: str
     full_name: str | None = None
+    phone: Optional[str] = None
 
 
 class UserCreate(UserBase):
@@ -462,6 +464,7 @@ class UserCreate(UserBase):
 class UserUpdate(BaseModel):
     full_name: Optional[str] = None
     email: Optional[str] = None
+    phone: Optional[str] = None
     password: Optional[str] = None
     profile_picture: Optional[str] = None
 
@@ -489,6 +492,7 @@ class Token(BaseModel):
     role: Optional[str] = None
     status: Optional[str] = None
     email: Optional[str] = None
+    phone: Optional[str] = None
     signup_session: Optional[str] = None
 
 

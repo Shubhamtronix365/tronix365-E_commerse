@@ -22,6 +22,7 @@ from models import (
     OTPSendRequest,
     OTPVerifyRequest,
     RefreshTokenDB,
+    AddressDB,
 )
 from auth import (
     SECRET_KEY,
@@ -35,6 +36,7 @@ from auth import (
 from deps import get_current_user, limiter
 from email_utils import send_otp_email
 from logging_config import get_logger
+from utils import normalize_phone
 
 logger = get_logger("auth")
 router = APIRouter(tags=["Authentication"])
@@ -277,6 +279,7 @@ async def verify_otp(request: Request, body: OTPVerifyRequest, db: Session = Dep
             email=email,
             hashed_password=payload.get("password"),
             full_name=payload.get("full_name"),
+            phone=normalize_phone(payload.get("phone")),
             role="user",
             is_active=True
         )
@@ -319,6 +322,7 @@ async def verify_otp(request: Request, body: OTPVerifyRequest, db: Session = Dep
         "token_type": "bearer",
         "user_name": user.full_name,
         "role": user.role,
+        "phone": user.phone,
     }
 
 
@@ -340,12 +344,16 @@ async def signup(request: Request, user: UserCreate, db: Session = Depends(get_d
             raise HTTPException(status_code=400, detail="Email already registered")
 
         hashed_password = get_password_hash(user.password)
+        normalized_phone = normalize_phone(user.phone)
+        if user.phone and (not normalized_phone or len(normalized_phone.lstrip("+")) < 10):
+            raise HTTPException(status_code=400, detail="Please enter a valid 10-digit mobile number.")
 
         expires_at = datetime.utcnow() + timedelta(minutes=10)
         payload = {
             "sub": user.email,
             "password": hashed_password,
             "full_name": user.full_name,
+            "phone": normalized_phone,
             "type": "signup_session",
             "exp": expires_at
         }
@@ -568,6 +576,7 @@ async def admin_login(
         "token_type": "bearer",
         "user_name": user.full_name,
         "role": user.role,
+        "phone": user.phone,
     }
 
 
@@ -601,8 +610,21 @@ async def google_auth(google_req: GoogleLoginRequest, db: Session = Depends(get_
             db.refresh(user)
             is_new_user = True
         else:
+            updated = False
             if picture and not user.profile_picture:
                 user.profile_picture = picture
+                updated = True
+            if not user.phone:
+                saved_addr = (
+                    db.query(AddressDB)
+                    .filter(AddressDB.user_id == user.id, AddressDB.phone.isnot(None))
+                    .order_by(AddressDB.is_default.desc(), AddressDB.updated_at.desc(), AddressDB.id.desc())
+                    .first()
+                )
+                if saved_addr and saved_addr.phone:
+                    user.phone = normalize_phone(saved_addr.phone)
+                    updated = True
+            if updated:
                 db.commit()
 
         access_token = create_access_token(data={"sub": user.email, "role": user.role})
@@ -634,6 +656,7 @@ async def google_auth(google_req: GoogleLoginRequest, db: Session = Depends(get_
             "user_name": user.full_name,
             "role": user.role,
             "email": user.email,
+            "phone": user.phone,
         }
 
     except ValueError:
@@ -743,6 +766,18 @@ async def update_user_profile(
     if user_update.full_name is not None:
         current_user.full_name = user_update.full_name
         changes.append("full_name")
+
+    if user_update.phone is not None:
+        raw_phone = user_update.phone.strip()
+        if raw_phone == "":
+            current_user.phone = None
+            changes.append("phone")
+        else:
+            normalized_phone = normalize_phone(raw_phone)
+            if not normalized_phone or len(normalized_phone.lstrip("+")) < 10:
+                raise HTTPException(status_code=400, detail="Please enter a valid 10-digit mobile number.")
+            current_user.phone = normalized_phone
+            changes.append("phone")
 
     if user_update.email is not None and user_update.email != current_user.email:
         existing_user = (

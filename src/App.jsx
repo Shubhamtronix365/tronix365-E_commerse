@@ -43,9 +43,10 @@ const ReturnRefund = React.lazy(() => import('./pages/InfoPages').then(module =>
 
 import { CartProvider } from './context/CartContext';
 import { WishlistProvider } from './context/WishlistContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartAnimationProvider } from './context/CartAnimationContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
+import MobileCaptureModal from './components/auth/MobileCaptureModal';
 import PageTransition from './components/common/PageTransition';
 import { AnimatePresence } from 'framer-motion';
 import { useEffect, useRef } from 'react';
@@ -138,27 +139,30 @@ function App() {
 
 const AppContent = () => {
   const location = useLocation();
-  // Maintenance Notice Modal - persistent per session (Commented out for live ordering)
-  /*
-  const [showMaintenanceModal, setShowMaintenanceModal] = useState(() => {
-    try {
-      return sessionStorage.getItem('tronix_maintenance_dismissed') !== 'true';
-    } catch {
-      return true;
-    }
-  });
-
-  const handleCloseMaintenanceModal = () => {
-    setShowMaintenanceModal(false);
-    try {
-      sessionStorage.setItem('tronix_maintenance_dismissed', 'true');
-    } catch {
-      // ignore storage errors
-    }
-  };
-  */
-
+  const { user, isLoading, requestPhoneNumber } = useAuth();
   const isExcludedPage = location.pathname === '/login' || location.pathname === '/signup';
+  const isStaffOrAuthPage =
+    isExcludedPage ||
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/blog-studio') ||
+    location.pathname.startsWith('/blogs/studio');
+
+  // Prompt Google OAuth / phone-less customers once per session (skippable)
+  useEffect(() => {
+    if (
+      !isLoading &&
+      user &&
+      !user.phone &&
+      user.role !== 'admin' &&
+      user.role !== 'blog_author' &&
+      !isStaffOrAuthPage
+    ) {
+      const timer = setTimeout(() => {
+        requestPhoneNumber({ required: false });
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+  }, [isLoading, user, isStaffOrAuthPage, requestPhoneNumber]);
 
   return (
     <>
@@ -251,6 +255,7 @@ const AppContent = () => {
           </React.Suspense>
         </main>
         {!isExcludedPage && <Footer />}
+        <MobileCaptureModal />
         <GoogleCustomerReviewsBadge position="BOTTOM_LEFT" region="IN" />
         <Toaster position="bottom-right" toastOptions={{
           style: {

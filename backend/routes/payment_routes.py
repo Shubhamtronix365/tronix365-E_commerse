@@ -21,6 +21,7 @@ from payu_utils import generate_payu_hash, verify_payu_hash
 from services.shiprocket import shiprocket_automation
 from email_utils import send_order_status_email
 from logging_config import get_logger
+from utils import normalize_phone
 
 logger = get_logger("payment")
 router = APIRouter(tags=["Payments"])
@@ -331,6 +332,10 @@ async def initiate_payment(
         shipping_cost=shipping_cost,
     )
     db.add(new_order)
+    if not current_user.phone:
+        synced_phone = normalize_phone(payment.phone)
+        if synced_phone:
+            current_user.phone = synced_phone
     db.commit()
     db.refresh(new_order)
 

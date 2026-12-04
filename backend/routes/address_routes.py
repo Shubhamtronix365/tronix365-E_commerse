@@ -10,6 +10,7 @@ from models import (
     UserDB,
 )
 from deps import get_current_user
+from utils import normalize_phone
 
 router = APIRouter(tags=["Addresses"])
 
@@ -57,6 +58,10 @@ async def create_user_address(
         gstin=address_data.gstin,
     )
     db.add(new_address)
+    if not current_user.phone:
+        synced_phone = normalize_phone(address_data.phone)
+        if synced_phone:
+            current_user.phone = synced_phone
     db.commit()
     db.refresh(new_address)
     return new_address
@@ -80,6 +85,11 @@ async def update_user_address(
 
     for k, v in update_dict.items():
         setattr(addr, k, v)
+
+    if not current_user.phone and update_dict.get("phone"):
+        synced_phone = normalize_phone(update_dict.get("phone"))
+        if synced_phone:
+            current_user.phone = synced_phone
 
     db.commit()
     db.refresh(addr)

@@ -19,11 +19,14 @@ const ProductCard = ({ product }) => {
     const [isShareOpen, setIsShareOpen] = useState(false);
     const isWishlisted = isInWishlist(product.id);
 
-    const handleAddToCart = (e) => {
+    const handleAddToCart = async (e) => {
         e.preventDefault();
-        addToCart(product);
-        animateToCart(e.currentTarget.getBoundingClientRect());
-        toast.success(`Added ${product.title} to cart`);
+        const buttonRect = e.currentTarget.getBoundingClientRect();
+        const success = await addToCart(product);
+        if (success) {
+            animateToCart(buttonRect);
+            toast.success(`Added ${product.title} to cart`);
+        }
     };
 
     const handleOpenShare = (e) => {

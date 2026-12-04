@@ -2,6 +2,7 @@ import React from 'react';
 import { 
     User, 
     Mail, 
+    Phone,
     ShieldCheck, 
     Calendar, 
     CheckCircle, 
@@ -115,6 +116,29 @@ const ProfileSection = ({
                         <div className="mt-2 text-xs text-emerald-400 flex items-center gap-1">
                             <CheckCircle size={12} /> Verified (Cannot Edit)
                         </div>
+                    </div>
+
+                    {/* Mobile Number Field */}
+                    <div className="bg-white/5 border border-white/5 p-5 rounded-xl hover:bg-white/10 transition-colors group">
+                        <label className="flex items-center gap-2 text-gray-400 text-sm font-medium mb-3">
+                            <Phone size={16} className="text-tronix-primary group-hover:scale-110 transition-transform" />
+                            Mobile Number
+                        </label>
+                        {isEditing ? (
+                            <input
+                                type="tel"
+                                inputMode="numeric"
+                                maxLength={15}
+                                placeholder="e.g. 9876543210"
+                                value={editForm.phone}
+                                onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                                className="w-full bg-black/40 border border-white/20 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-tronix-primary"
+                            />
+                        ) : (
+                            <div className="text-lg font-semibold text-white">
+                                {user?.phone || 'Not provided'}
+                            </div>
+                        )}
                     </div>
 
                     {/* Password Field (Only in edit mode) */}

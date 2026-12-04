@@ -3,7 +3,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Request
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from fastapi_cache.decorator import cache
 
 from database import get_db
@@ -13,9 +13,12 @@ from models import (
     UserDB,
     ContactMessageDB,
     CartItemDB,
+    AddressDB,
+    TowerOrderDB,
 )
 from deps import get_current_admin, limiter
 from email_utils import send_contact_form_notification, send_abandoned_cart_email
+from utils import normalize_phone
 
 router = APIRouter(tags=["Admin & General"])
 
@@ -129,6 +132,76 @@ async def get_admin_stats(
     }
 
 
+def _resolve_abandoned_cart_phones(db: Session, user_map: dict) -> None:
+    """Resolve missing customer_phone values from AddressDB, OrderDB, and TowerOrderDB."""
+    missing_uids = [uid for uid, data in user_map.items() if not data.get("customer_phone")]
+    if not missing_uids:
+        return
+
+    # 1. Saved Address Book (default address first, then most recently updated)
+    addresses = (
+        db.query(AddressDB)
+        .filter(AddressDB.user_id.in_(missing_uids), AddressDB.phone.isnot(None))
+        .order_by(AddressDB.is_default.desc(), AddressDB.updated_at.desc(), AddressDB.id.desc())
+        .all()
+    )
+    for addr in addresses:
+        if not user_map[addr.user_id].get("customer_phone"):
+            phone = normalize_phone(addr.phone)
+            if phone:
+                user_map[addr.user_id]["customer_phone"] = phone
+
+    # 2. Previous or attempted Orders (matched by email)
+    email_to_uid = {
+        data["customer_email"].lower(): uid
+        for uid, data in user_map.items()
+        if not data.get("customer_phone") and data.get("customer_email")
+    }
+    if email_to_uid:
+        orders = (
+            db.query(OrderDB)
+            .filter(
+                func.lower(OrderDB.customer_email).in_(list(email_to_uid.keys())),
+                OrderDB.phone.isnot(None),
+            )
+            .order_by(OrderDB.created_at.desc(), OrderDB.id.desc())
+            .all()
+        )
+        for order in orders:
+            uid = email_to_uid.get((order.customer_email or "").lower())
+            if uid and not user_map[uid].get("customer_phone"):
+                phone = normalize_phone(order.phone)
+                if phone:
+                    user_map[uid]["customer_phone"] = phone
+
+    # 3. Tower Orders (matched by user_id or email)
+    remaining_uids = [uid for uid, data in user_map.items() if not data.get("customer_phone")]
+    remaining_email_to_uid = {
+        data["customer_email"].lower(): uid
+        for uid, data in user_map.items()
+        if not data.get("customer_phone") and data.get("customer_email")
+    }
+    if remaining_uids or remaining_email_to_uid:
+        filters = []
+        if remaining_uids:
+            filters.append(TowerOrderDB.user_id.in_(remaining_uids))
+        if remaining_email_to_uid:
+            filters.append(func.lower(TowerOrderDB.customer_email).in_(list(remaining_email_to_uid.keys())))
+
+        tower_orders = (
+            db.query(TowerOrderDB)
+            .filter(or_(*filters), TowerOrderDB.customer_phone.isnot(None))
+            .order_by(TowerOrderDB.created_at.desc(), TowerOrderDB.id.desc())
+            .all()
+        )
+        for t_order in tower_orders:
+            uid = t_order.user_id if t_order.user_id in user_map else remaining_email_to_uid.get((t_order.customer_email or "").lower())
+            if uid and not user_map[uid].get("customer_phone"):
+                phone = normalize_phone(t_order.customer_phone)
+                if phone:
+                    user_map[uid]["customer_phone"] = phone
+
+
 @router.get("/admin/abandoned-carts")
 async def get_abandoned_carts(
     hours_threshold: int = 1,
@@ -161,7 +234,7 @@ async def get_abandoned_carts(
                 "user_id": uid,
                 "customer_name": itm.user.full_name or itm.user.email.split("@")[0],
                 "customer_email": itm.user.email,
-                "customer_phone": getattr(itm.user, "phone", None),
+                "customer_phone": normalize_phone(getattr(itm.user, "phone", None)),
                 "items": [],
                 "cart_total": 0.0,
                 "last_active": itm.updated_at,
@@ -193,6 +266,8 @@ async def get_abandoned_carts(
         if itm.abandoned_email_sent_at:
             user_map[uid]["reminder_sent"] = True
             user_map[uid]["reminder_sent_at"] = itm.abandoned_email_sent_at
+
+    _resolve_abandoned_cart_phones(db, user_map)
 
     # Filter out users who completed an order since their last cart activity
     abandoned_carts = []

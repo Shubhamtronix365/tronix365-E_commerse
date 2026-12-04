@@ -14,7 +14,8 @@ import { trackBeginCheckout } from '../utils/analytics';
 
 const Checkout = () => {
     const { selectedItems, cartTotal, subtotal: cartSubtotal, bundleDiscounts, clearCart, syncCart, cartWarnings } = useCart();
-    const { user } = useAuth();
+    const { user, updateUserPhone } = useAuth();
+    const lastSyncedCheckoutPhoneRef = useRef('');
     const [loading, setLoading] = useState(false);
     const [isPincodeLoading, setIsPincodeLoading] = useState(false);
     const [pincodeError, setPincodeError] = useState('');
@@ -284,6 +285,14 @@ const Checkout = () => {
 
     const handleInputChange = (e) => {
         setAddress({ ...address, [e.target.name]: e.target.value });
+    };
+
+    const syncCheckoutPhone = (rawPhone) => {
+        if (!user || user.phone) return;
+        const digits = String(rawPhone || '').replace(/\D/g, '');
+        if (digits.length < 10 || lastSyncedCheckoutPhoneRef.current === digits) return;
+        lastSyncedCheckoutPhoneRef.current = digits;
+        updateUserPhone(rawPhone);
     };
 
     const handlePayment = async () => {
@@ -609,6 +618,7 @@ const Checkout = () => {
                                     <label className="block text-gray-400 text-xs sm:text-sm mb-1 font-medium">Mobile Number</label>
                                     <input
                                         type="tel" name="mobile" value={address.mobile} onChange={handleInputChange}
+                                        onBlur={(e) => syncCheckoutPhone(e.target.value)}
                                         autoComplete="tel"
                                         inputMode="numeric"
                                         pattern="[0-9]*"
