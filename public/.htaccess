@@ -1,4 +1,17 @@
 # ----------------------------------------------------------------------
+# 0. Block direct public access to .env, .git, and .ht* files (keeps .well-known intact)
+# ----------------------------------------------------------------------
+<FilesMatch "^\.(env|git|ht)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# ----------------------------------------------------------------------
 # 1. Gzip / Deflate Compression (Reduces JS/CSS/HTML transfer size by up to 80%)
 # ----------------------------------------------------------------------
 <IfModule mod_deflate.c>
@@ -77,6 +90,9 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /e-commerse/
+
+  # 0. Block .env files at rewrite level as well
+  RewriteRule ^\.env - [F,L]
 
   # 1. Enforce HTTPS & www.tronix365.in
   RewriteCond %{HTTPS} off [OR]
