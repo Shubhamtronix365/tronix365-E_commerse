@@ -701,7 +701,13 @@ Tronix365 features a dual-layer SEO architecture engineered specifically for sin
 
 ### 3. Automated Sitemap Engine (`scripts/generate-sitemap.cjs`)
 * Automatically runs during `npm run build` to query the live API (or fallback `products_metadata.json`) and writes an up-to-date, valid XML sitemap directly to `public/sitemap.xml` and `dist/sitemap.xml`.
-* Synchronized homepage trailing slash (`https://www.tronix365.in/e-commerse/`) ensures 100% parity with server-side canonical declarations.
+* Synchronized homepage trailing slash (`https://www.tronix365.in/e-commerse/`) and decimal-dash product slug generation (`0.96` → `0-96`) across `src/utils/slugify.js`, `scripts/generate-sitemap.cjs`, `public/index.php`, and `backend/routes/feed_routes.py`.
+
+### 4. Google Merchant Center XML Product Feed (`/google-merchant-feed.xml`)
+* **Frontend / Hostinger Feed**: `https://www.tronix365.in/e-commerse/google-merchant-feed.xml` (routed via `public/.htaccess` to `public/index.php`).
+* **Backend FastAPI Feed**: `GET /feed/google-merchant.xml` and `GET /google-merchant-feed.xml` (`backend/routes/feed_routes.py`).
+* Outputs compliant RSS 2.0 XML (`xmlns:g="http://base.google.com/ns/1.0"`) with `INR` pricing, `in_stock` / `out_of_stock` status, `identifier_exists=no`, India shipping details, and clean filtering of pending-price or placeholder-image items.
+* **Canonical & Structured Data Cleanup**: `public/index.php` strips default static `index.html` meta/canonical/robots tags before injecting route-specific tags, and both `public/index.php` and `ProductSchema.jsx` omit `aggregateRating`/`review` unless real verified reviews exist.
 
 ---
 

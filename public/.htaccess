@@ -92,8 +92,9 @@
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^(.+)/$ /e-commerse/$1 [R=301,L]
 
-  # 4. Route sitemap.xml to index.php for dynamic database-driven product mapping
+  # 4. Route sitemap.xml and google-merchant-feed.xml to index.php for dynamic database-driven output
   RewriteRule ^sitemap\.xml$ index.php [L]
+  RewriteRule ^google-merchant-feed\.xml$ index.php [L]
 
   # 5. SPA routing to index.php
   RewriteRule ^index\.php$ - [L]

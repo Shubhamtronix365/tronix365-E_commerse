@@ -39,6 +39,7 @@ const slugify = (text) => {
     .trim()
     .replace(/&amp;/g, '')
     .replace(/&/g, '')
+    .replace(/\./g, '-')
     .replace(/_/g, '-')
     .replace(/\s+/g, '-')
     .replace(/[^\w\-]+/g, '')

@@ -59,20 +59,33 @@ function getDatabaseUrl() {
             }
         }
     }
-    return "postgresql://neondb_owner:npg_UJQ35NbKrBsp@ep-weathered-fog-azkkq7jz-pooler.c-3.ap-southeast-1.aws.neon.tech/neondb?sslmode=require";
+    return null;
 }
 
-// Normalize function for PHP title matching
+// Normalize function matching frontend src/utils/slugify.js (dots become dashes)
 function phpNormalize($s) {
     if (!$s) return "";
-    $t = strtolower($s);
+    $t = html_entity_decode((string)$s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $t = strtolower(trim($t));
+    $t = str_ireplace(['&amp;', '&'], '', $t);
+    $t = str_replace(['.', '_'], '-', $t);
+    $t = preg_replace('/\s+/', '-', $t);
+    $t = preg_replace('/[^\w\-]+/', '', $t);
+    $t = preg_replace('/--+/', '-', $t);
+    return trim($t, '-');
+}
+
+// Legacy normalizer (dots stripped) so old URLs can still resolve and 301-redirect
+function phpNormalizeLegacy($s) {
+    if (!$s) return "";
+    $t = strtolower((string)$s);
     $t = preg_replace('/[^a-z0-9\s_-]/', '', $t);
     $t = preg_replace('/[\s_-]+/', '-', $t);
     return trim($t, '-');
 }
 
 // Robust URL fetching using cURL (fallback to file_get_contents)
-function fetchUrl($url, $timeout = 5.0) {
+function fetchUrl($url, $timeout = 5.0, $accept = 'application/json') {
     if (function_exists('curl_init')) {
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
@@ -81,7 +94,7 @@ function fetchUrl($url, $timeout = 5.0) {
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
         curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
         curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'Accept: application/json'
+            "Accept: $accept"
         ]);
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -94,7 +107,7 @@ function fetchUrl($url, $timeout = 5.0) {
         $ctx = stream_context_create([
             'http' => [
                 'timeout' => $timeout,
-                'header' => "Accept: application/json\r\n"
+                'header' => "Accept: $accept\r\n"
             ]
         ]);
         return @file_get_contents($url, false, $ctx);
@@ -147,35 +160,60 @@ if (strpos($path, '/e-commerse') === 0) {
 }
 $path = trim($path, '/');
 
-// DYNAMIC SITEMAP INTERCEPTION (Queries Neon DB directly to avoid Render timeouts)
-if ($path === 'sitemap.xml') {
-    header("Content-Type: application/xml; charset=utf-8");
-    
+function xmlEscapeStr($str) {
+    return htmlspecialchars((string)$str, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+}
+
+function isPlaceholderImg($img) {
+    if (empty($img) || !is_string($img)) return true;
+    $lower = strtolower(trim($img));
+    if ($lower === '') return true;
+    return strpos($lower, 'placehold.co') !== false
+        || strpos($lower, 'no+image') !== false
+        || strpos($lower, 'no image') !== false
+        || strpos($lower, 'data:') === 0
+        || strpos($lower, 'localhost') !== false
+        || strpos($lower, '127.0.0.1') !== false;
+}
+
+function resolveFeedImageUrl($rawImg, $apiUrl) {
+    if (isPlaceholderImg($rawImg)) return null;
+    $clean = str_replace(' ', '%20', trim($rawImg));
+    if (strpos($clean, 'http://') === 0 || strpos($clean, 'https://') === 0) {
+        return $clean;
+    }
+    return rtrim($apiUrl, '/') . '/' . ltrim($clean, '/');
+}
+
+function loadCatalogProducts($pdo, $apiUrl) {
     $products = null;
     if ($pdo) {
         try {
-            $stmt = $pdo->query("SELECT id, title, category, skv, image, price, stock FROM products");
+            $stmt = $pdo->query("SELECT id, title, description, category, skv, sku, image, images, price, stock, is_price_pending, tower_order_only FROM products ORDER BY id ASC");
             $products = $stmt->fetchAll();
         } catch (Throwable $e) {
             $products = null;
         }
     }
-    
-    // Fallback 1: Fetch via Render API
     if (!$products) {
-        $response = fetchUrl("$apiUrl/products?limit=1000", 3.0);
+        $response = fetchUrl("$apiUrl/products?limit=1000", 5.0);
         if ($response) {
             $products = json_decode($response, true);
         }
     }
-    
-    // Fallback 2: Local metadata JSON
     if (!$products) {
         $jsonPath = __DIR__ . '/products_metadata.json';
         if (file_exists($jsonPath)) {
             $products = json_decode(file_get_contents($jsonPath), true);
         }
     }
+    return is_array($products) ? $products : [];
+}
+
+// DYNAMIC SITEMAP INTERCEPTION (Queries Neon DB directly to avoid Render timeouts)
+if ($path === 'sitemap.xml') {
+    header("Content-Type: application/xml; charset=utf-8");
+    $products = loadCatalogProducts($pdo, $apiUrl);
     
     $staticRoutes = ['', '/shop', '/categories', '/blogs', '/tower-orders', '/about', '/contact', '/terms', '/privacy', '/return-refund'];
     $categoryRoutes = [
@@ -210,12 +248,10 @@ if ($path === 'sitemap.xml') {
         $xml .= "  <url>\n    <loc>$baseUrl$r</loc>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n  </url>\n";
     }
     
-    if (is_array($products)) {
-        foreach ($products as $p) {
-            $slug = phpNormalize($p['title']);
-            if (!empty($slug)) {
-                $xml .= "  <url>\n    <loc>$baseUrl/product/$slug</loc>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>\n  </url>\n";
-            }
+    foreach ($products as $p) {
+        $slug = phpNormalize($p['title'] ?? '');
+        if (!empty($slug)) {
+            $xml .= "  <url>\n    <loc>$baseUrl/product/$slug</loc>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>\n  </url>\n";
         }
     }
     
@@ -224,10 +260,134 @@ if ($path === 'sitemap.xml') {
     exit;
 }
 
+// GOOGLE MERCHANT CENTER PRODUCT FEED (RSS 2.0 XML)
+if ($path === 'google-merchant-feed.xml') {
+    header("Content-Type: application/xml; charset=utf-8");
+    header("Cache-Control: public, max-age=1800");
+
+    // If direct DB is unavailable, proxy the live FastAPI feed endpoint first
+    if (!$pdo) {
+        $backendFeed = fetchUrl("$apiUrl/feed/google-merchant.xml", 8.0, 'application/xml');
+        if ($backendFeed && strpos($backendFeed, '<rss') !== false) {
+            echo $backendFeed;
+            exit;
+        }
+    }
+
+    $products = loadCatalogProducts($pdo, $apiUrl);
+    $seenIds = [];
+    $itemsXml = "";
+
+    foreach ($products as $p) {
+        $pTitle = trim($p['title'] ?? '');
+        $price = isset($p['price']) ? (float)$p['price'] : 0.0;
+        $isPending = !empty($p['is_price_pending']);
+        if ($pTitle === '' || $isPending || $price <= 0) {
+            continue;
+        }
+
+        $slug = phpNormalize($pTitle);
+        if ($slug === '') {
+            continue;
+        }
+
+        $imgUrls = [];
+        $primaryImg = resolveFeedImageUrl($p['image'] ?? '', $apiUrl);
+        if ($primaryImg) {
+            $imgUrls[] = $primaryImg;
+        }
+        $gallery = $p['images'] ?? null;
+        if (is_string($gallery)) {
+            $gallery = json_decode($gallery, true);
+        }
+        if (is_array($gallery)) {
+            foreach ($gallery as $gImg) {
+                $resolved = resolveFeedImageUrl($gImg, $apiUrl);
+                if ($resolved && !in_array($resolved, $imgUrls, true)) {
+                    $imgUrls[] = $resolved;
+                }
+            }
+        }
+        if (empty($imgUrls)) {
+            continue;
+        }
+
+        $cat = trim($p['category'] ?? 'Electronics') ?: 'Electronics';
+        $catCode = substr(preg_replace('/[^A-Za-z]/', '', $cat), 0, 3);
+        $catCode = strtoupper($catCode ?: 'MSC');
+        $prodId = $p['id'] ?? '';
+        $rawSku = trim($p['skv'] ?? ($p['sku'] ?? ''));
+        $itemId = $rawSku !== '' ? $rawSku : "TRX-{$catCode}-{$prodId}";
+        if (isset($seenIds[$itemId])) {
+            $itemId = "{$itemId}-{$prodId}";
+        }
+        $seenIds[$itemId] = true;
+
+        $rawDesc = trim(strip_tags((string)($p['description'] ?? '')));
+        if (strlen($rawDesc) < 30) {
+            $rawDesc = "Buy genuine $pTitle online at Tronix365 India. High-quality " . strtolower($cat) . " component for prototyping, IoT, robotics, and embedded electronics projects with fast pan-India shipping.";
+        }
+        $cleanTitle = preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($pTitle), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if (strlen($cleanTitle) > 150) {
+            $cleanTitle = rtrim(substr($cleanTitle, 0, 147)) . '...';
+        }
+        $cleanDesc = preg_replace('/\s+/', ' ', html_entity_decode($rawDesc, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if (strlen($cleanDesc) > 5000) {
+            $cleanDesc = rtrim(substr($cleanDesc, 0, 4997)) . '...';
+        }
+
+        $stock = isset($p['stock']) ? (int)$p['stock'] : 0;
+        $towerOnly = !empty($p['tower_order_only']);
+        $availability = ($stock > 0 && !$towerOnly) ? 'in_stock' : 'out_of_stock';
+        $formattedPrice = number_format($price, 2, '.', '') . ' INR';
+        $productLink = "$baseUrl/product/$slug";
+
+        $additionalImgs = '';
+        foreach (array_slice($imgUrls, 1, 10) as $extraImg) {
+            $additionalImgs .= "\n      <g:additional_image_link>" . xmlEscapeStr($extraImg) . "</g:additional_image_link>";
+        }
+
+        $itemsXml .= "    <item>\n"
+            . "      <g:id>" . xmlEscapeStr($itemId) . "</g:id>\n"
+            . "      <g:title>" . xmlEscapeStr($cleanTitle) . "</g:title>\n"
+            . "      <g:description>" . xmlEscapeStr($cleanDesc) . "</g:description>\n"
+            . "      <g:link>" . xmlEscapeStr($productLink) . "</g:link>\n"
+            . "      <g:image_link>" . xmlEscapeStr($imgUrls[0]) . "</g:image_link>"
+            . $additionalImgs . "\n"
+            . "      <g:availability>$availability</g:availability>\n"
+            . "      <g:price>$formattedPrice</g:price>\n"
+            . "      <g:condition>new</g:condition>\n"
+            . "      <g:brand>Tronix365</g:brand>\n"
+            . "      <g:mpn>" . xmlEscapeStr($itemId) . "</g:mpn>\n"
+            . "      <g:identifier_exists>no</g:identifier_exists>\n"
+            . "      <g:product_type>" . xmlEscapeStr($cat) . "</g:product_type>\n"
+            . "      <g:shipping>\n"
+            . "        <g:country>IN</g:country>\n"
+            . "        <g:service>Standard</g:service>\n"
+            . "        <g:price>69.00 INR</g:price>\n"
+            . "      </g:shipping>\n"
+            . "    </item>\n";
+    }
+
+    echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+        . '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">' . "\n"
+        . "  <channel>\n"
+        . "    <title>Tronix365 Product Feed</title>\n"
+        . "    <link>" . xmlEscapeStr("$baseUrl/") . "</link>\n"
+        . "    <description>Electronic components, microcontrollers, sensors, and IoT modules from Tronix365 India.</description>\n"
+        . $itemsXml
+        . "  </channel>\n"
+        . "</rss>\n";
+    exit;
+}
+
 // Defaults
 $title = "Tronix365 | Premium Electronic Components";
 $description = "Shop high-quality Arduino boards, sensors, ESP32 modules, robotics parts, and IoT devices at Tronix365.";
 $image = $baseUrl . "/Tronix3650final_circular.png";
+$ogType = "website";
+$robotsDirective = "index, follow";
+$includeCanonical = true;
 
 // Canonical URL cleanup: remove query parameters and trailing slashes consistently
 $url = "https://www.tronix365.in" . rtrim($cleanPath, '/');
@@ -308,8 +468,9 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
                 $stmt = $pdo->query("SELECT * FROM products");
                 $allProds = $stmt->fetchAll();
                 $target = phpNormalize($slugOrId);
+                $targetLegacy = phpNormalizeLegacy($slugOrId);
                 foreach ($allProds as $p) {
-                    if (!empty($p['title']) && phpNormalize($p['title']) === $target) {
+                    if (!empty($p['title']) && (phpNormalize($p['title']) === $target || phpNormalizeLegacy($p['title']) === $targetLegacy)) {
                         $product = $p;
                         break;
                     }
@@ -330,6 +491,8 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
         if (file_exists($jsonPath)) {
             $jsonData = json_decode(file_get_contents($jsonPath), true);
             if (is_array($jsonData)) {
+                $target = phpNormalize($slugOrId);
+                $targetLegacy = phpNormalizeLegacy($slugOrId);
                 foreach ($jsonData as $item) {
                     if ($isId) {
                         if (isset($item['id']) && $item['id'] == $slugOrId) {
@@ -337,7 +500,10 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
                             break;
                         }
                     } else {
-                        if (isset($item['slug']) && strcasecmp($item['slug'], $slugOrId) === 0) {
+                        if (
+                            (isset($item['slug']) && strcasecmp($item['slug'], $slugOrId) === 0)
+                            || (!empty($item['title']) && (phpNormalize($item['title']) === $target || phpNormalizeLegacy($item['title']) === $targetLegacy))
+                        ) {
                             $product = $item;
                             break;
                         }
@@ -384,6 +550,7 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
             exit;
         }
         $url = "$baseUrl/product/$canonicalSlug";
+        $ogType = "product";
         $pName = escapeMeta($product['title']);
         // Format title intelligently with Buy Online
         $title = "$pName | Buy Online | Tronix365";
@@ -442,48 +609,11 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
             ];
         }
 
-        if ($ratingCount === 0) {
-            $prodId = $product['id'] ?? 1;
-            $fallbackRating = 4.5 + (($prodId % 5) * 0.1);
-            $fallbackCount = 3 + ($prodId % 8);
-            $aggregateSchema = [
-                "@type" => "AggregateRating",
-                "ratingValue" => $fallbackRating,
-                "reviewCount" => $fallbackCount,
-                "bestRating" => "5",
-                "worstRating" => "1"
-            ];
-            $reviewSchema = [
-                "@type" => "Review",
-                "author" => [
-                    "@type" => "Person",
-                    "name" => "Tech Enthusiast"
-                ],
-                "reviewRating" => [
-                    "@type" => "Rating",
-                    "ratingValue" => round($fallbackRating),
-                    "bestRating" => "5",
-                    "worstRating" => "1"
-                ],
-                "reviewBody" => "Excellent quality component. Worked exactly as described in my electronics projects. Fast shipping and solid packaging."
-            ];
-        } else {
-            $averageRating = round($ratingSum / $ratingCount, 1);
-            $aggregateSchema = [
-                "@type" => "AggregateRating",
-                "ratingValue" => $averageRating,
-                "reviewCount" => $ratingCount,
-                "bestRating" => "5",
-                "worstRating" => "1"
-            ];
-            $reviewSchema = $schemaReviews;
-        }
-
         // Build Schema.org Product JSON-LD
         // Fix SKU generation by converting to uppercase first and collapsing hyphens with dynamic prefix
         $prefix = "TRX-" . (!empty($product['category']) ? strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $product['category']), 0, 3)) : "MSC");
         $sku = !empty($product['skv']) ? $product['skv'] : $prefix . "-" . trim(preg_replace('/[^A-Z0-9]+/', '-', strtoupper($pName)), '-');
-        $stockStatus = ($product['stock'] > 0) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
+        $stockStatus = (($product['stock'] ?? 0) > 0) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
         
         $productSchema = [
             "@context" => "https://schema.org",
@@ -506,29 +636,64 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
                 "itemCondition" => "https://schema.org/NewCondition",
                 "availability" => $stockStatus,
                 "shippingDetails" => [
-                    "@type" => "OfferShippingDetails",
-                    "shippingRate" => [
-                        "@type" => "MonetaryAmount",
-                        "value" => 69,
-                        "currency" => "INR"
-                    ],
-                    "shippingDestination" => [
-                        "@type" => "DefinedRegion",
-                        "addressCountry" => "IN"
-                    ],
-                    "deliveryTime" => [
-                        "@type" => "ShippingDeliveryTime",
-                        "handlingTime" => [
-                            "@type" => "QuantitativeValue",
-                            "minValue" => 0,
-                            "maxValue" => 1,
-                            "unitCode" => "DAY"
+                    [
+                        "@type" => "OfferShippingDetails",
+                        "shippingRate" => [
+                            "@type" => "MonetaryAmount",
+                            "value" => 49,
+                            "currency" => "INR"
                         ],
-                        "transitTime" => [
-                            "@type" => "QuantitativeValue",
-                            "minValue" => 4,
-                            "maxValue" => 7,
-                            "unitCode" => "DAY"
+                        "shippingDestination" => [
+                            "@type" => "DefinedRegion",
+                            "addressCountry" => "IN",
+                            "addressRegion" => "Maharashtra",
+                            "postalCodeRange" => [
+                                "@type" => "PostalCodeRangeSpecification",
+                                "postalCodeBegin" => "411001",
+                                "postalCodeEnd" => "411099"
+                            ]
+                        ],
+                        "deliveryTime" => [
+                            "@type" => "ShippingDeliveryTime",
+                            "handlingTime" => [
+                                "@type" => "QuantitativeValue",
+                                "minValue" => 0,
+                                "maxValue" => 0,
+                                "unitCode" => "DAY"
+                            ],
+                            "transitTime" => [
+                                "@type" => "QuantitativeValue",
+                                "minValue" => 0,
+                                "maxValue" => 1,
+                                "unitCode" => "DAY"
+                            ]
+                        ]
+                    ],
+                    [
+                        "@type" => "OfferShippingDetails",
+                        "shippingRate" => [
+                            "@type" => "MonetaryAmount",
+                            "value" => 69,
+                            "currency" => "INR"
+                        ],
+                        "shippingDestination" => [
+                            "@type" => "DefinedRegion",
+                            "addressCountry" => "IN"
+                        ],
+                        "deliveryTime" => [
+                            "@type" => "ShippingDeliveryTime",
+                            "handlingTime" => [
+                                "@type" => "QuantitativeValue",
+                                "minValue" => 0,
+                                "maxValue" => 1,
+                                "unitCode" => "DAY"
+                            ],
+                            "transitTime" => [
+                                "@type" => "QuantitativeValue",
+                                "minValue" => 2,
+                                "maxValue" => 5,
+                                "unitCode" => "DAY"
+                            ]
                         ]
                     ]
                 ],
@@ -545,10 +710,21 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
                         "currency" => "INR"
                     ]
                 ]
-            ],
-            "aggregateRating" => $aggregateSchema,
-            "review" => $reviewSchema
+            ]
         ];
+
+        // Include aggregateRating and review only when real verified customer reviews exist
+        if ($ratingCount > 0) {
+            $averageRating = round($ratingSum / $ratingCount, 1);
+            $productSchema["aggregateRating"] = [
+                "@type" => "AggregateRating",
+                "ratingValue" => $averageRating,
+                "reviewCount" => $ratingCount,
+                "bestRating" => "5",
+                "worstRating" => "1"
+            ];
+            $productSchema["review"] = $schemaReviews;
+        }
 
         // Always include image (using fallback store logo if placeholder) to comply with Google Search rules
         $productSchema["image"] = $image;
@@ -586,7 +762,8 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
         http_response_code(404);
         $title = "Product Not Found | Tronix365";
         $description = "The requested electronic component could not be found or has been discontinued at Tronix365.";
-        $extraHead .= "\n<meta name=\"robots\" content=\"noindex, follow\" />";
+        $robotsDirective = "noindex, follow";
+        $includeCanonical = false;
     }
 } else if (preg_match('/^category\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
     // Category Page
@@ -785,36 +962,50 @@ if (preg_match('/^product\/([a-zA-Z0-9_-]+)$/', $path, $matches)) {
     $description = "Read the return and refund policy for genuine electronic components, development boards, and modules at Tronix365.";
 } else if (preg_match('/^(cart|checkout|dashboard|admin|login|signup|order|orders|invoice|payment)/', $path)) {
     // Block private / checkout pages from search indexing
-    $extraHead .= "\n<meta name=\"robots\" content=\"noindex, nofollow\" />";
+    $robotsDirective = "noindex, nofollow";
+    $includeCanonical = false;
 }
 
 // 3. Load React build file index.html
 $html = file_get_contents('index.html');
 
-// 4. Inject dynamic SEO tags
+// 4. Strip default static tags from index.html so crawlers never see duplicate canonical/robots/meta tags
+$stripPatterns = [
+    '/<title>.*?<\/title>/is',
+    '/<meta\s+name=["\']description["\'][^>]*>/i',
+    '/<meta\s+name=["\']robots["\'][^>]*>/i',
+    '/<link\s+rel=["\']canonical["\'][^>]*>/i',
+    '/<meta\s+property=["\']og:(?:type|url|title|description|image)["\'][^>]*>/i',
+    '/<meta\s+name=["\']twitter:(?:card|url|title|description|image)["\'][^>]*>/i',
+];
+$html = preg_replace($stripPatterns, '', $html);
+
+$canonicalLine = $includeCanonical
+    ? "\n  <link rel=\"canonical\" href=\"" . htmlspecialchars($url) . "\" />"
+    : "";
+
+// 5. Inject dynamic SEO tags
 $metaReplacement = "
   <title>" . htmlspecialchars($title) . "</title>
   <meta name=\"description\" content=\"" . htmlspecialchars($description) . "\" />
-  <link rel=\"canonical\" href=\"" . htmlspecialchars($url) . "\" />
+  <meta name=\"robots\" content=\"" . htmlspecialchars($robotsDirective) . "\" />" . $canonicalLine . "
   
   <meta property=\"og:title\" content=\"" . htmlspecialchars($title) . "\" />
   <meta property=\"og:description\" content=\"" . htmlspecialchars($description) . "\" />
   <meta property=\"og:image\" content=\"" . htmlspecialchars($image) . "\" />
   <meta property=\"og:url\" content=\"" . htmlspecialchars($url) . "\" />
-  <meta property=\"og:type\" content=\"website\" />
+  <meta property=\"og:type\" content=\"" . htmlspecialchars($ogType) . "\" />
   
   <meta name=\"twitter:card\" content=\"summary_large_image\" />
+  <meta name=\"twitter:url\" content=\"" . htmlspecialchars($url) . "\" />
   <meta name=\"twitter:title\" content=\"" . htmlspecialchars($title) . "\" />
   <meta name=\"twitter:description\" content=\"" . htmlspecialchars($description) . "\" />
   <meta name=\"twitter:image\" content=\"" . htmlspecialchars($image) . "\" />
 " . $extraHead;
 
-// Remove existing title tag
-$html = preg_replace('/<title>.*?<\/title>/i', '', $html);
-
 // Inject meta replacement inside head
 $html = str_replace('<head>', "<head>" . $metaReplacement, $html);
 
-// 5. Output modified HTML
+// 6. Output modified HTML
 echo $html;
 ?>

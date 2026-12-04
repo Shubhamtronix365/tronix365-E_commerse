@@ -133,6 +133,7 @@ from routes import (
     shiprocket_routes,
     cron_routes,
     qna_routes,
+    feed_routes,
 )
 
 # Ensure upload directory exists
@@ -355,4 +356,5 @@ app.include_router(blog_routes.router)
 app.include_router(shiprocket_routes.router)
 app.include_router(cron_routes.router)
 app.include_router(qna_routes.router)
+app.include_router(feed_routes.router)
 
