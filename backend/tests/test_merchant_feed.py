@@ -9,7 +9,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient  # noqa: E402
 from main import app  # noqa: E402
-from routes.feed_routes import build_merchant_feed_xml, frontend_slug  # noqa: E402
+from routes.feed_routes import (  # noqa: E402
+    build_local_inventory_feed_xml,
+    build_merchant_feed_xml,
+    frontend_slug,
+)
 
 G_NS = "{http://base.google.com/ns/1.0}"
 
@@ -119,3 +123,65 @@ def test_feed_endpoint_returns_valid_xml():
     root = ET.fromstring(res.text)
     assert root.tag == "rss"
     assert root.find("./channel/title") is not None
+
+
+def test_build_local_inventory_feed_xml_matches_primary_ids():
+    products = [
+        SimpleNamespace(
+            id=1,
+            title="0.96 Inch OLED Display",
+            description="OLED display",
+            price=185.0,
+            category="Displays",
+            image="https://res.cloudinary.com/demo/image/upload/oled.webp",
+            images=[],
+            skv="TRX-OLED-096",
+            sku=None,
+            stock=7,
+            is_price_pending=False,
+            tower_order_only=False,
+        ),
+        SimpleNamespace(
+            id=2,
+            title="Out Of Stock Sensor",
+            description="Sensor",
+            price=99.0,
+            category="Sensors",
+            image="https://res.cloudinary.com/demo/image/upload/sensor.webp",
+            images=[],
+            skv=None,
+            sku=None,
+            stock=0,
+            is_price_pending=False,
+            tower_order_only=False,
+        ),
+    ]
+
+    xml_output = build_local_inventory_feed_xml(products, store_code="TRONIX365-PUNE")
+    root = ET.fromstring(xml_output)
+    items = root.findall("./channel/item")
+    assert len(items) == 2
+
+    assert items[0].findtext(f"{G_NS}store_code") == "TRONIX365-PUNE"
+    assert items[0].findtext(f"{G_NS}id") == "TRX-OLED-096"
+    assert items[0].findtext(f"{G_NS}quantity") == "7"
+    assert items[0].findtext(f"{G_NS}availability") == "in_stock"
+    assert items[0].findtext(f"{G_NS}price") == "185.00 INR"
+
+    assert items[1].findtext(f"{G_NS}id") == "TRX-SEN-2"
+    assert items[1].findtext(f"{G_NS}quantity") == "0"
+    assert items[1].findtext(f"{G_NS}availability") == "out_of_stock"
+
+
+def test_local_inventory_endpoint_requires_store_code_and_returns_xml(monkeypatch):
+    monkeypatch.delenv("GOOGLE_MERCHANT_STORE_CODE", raising=False)
+    client = TestClient(app)
+
+    missing_res = client.get("/feed/google-local-inventory.xml")
+    assert missing_res.status_code == 400
+
+    ok_res = client.get("/feed/google-local-inventory.xml?store_code=PUNE01")
+    assert ok_res.status_code == 200
+    assert "application/xml" in ok_res.headers["content-type"]
+    root = ET.fromstring(ok_res.text)
+    assert root.tag == "rss"

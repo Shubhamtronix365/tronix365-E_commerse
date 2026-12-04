@@ -4,11 +4,15 @@
 
 $baseUrl = "https://www.tronix365.in/e-commerse";
 
-// Helper to load API_URL from environment or local .env files
-function getApiUrl() {
-    $url = getenv('VITE_API_URL') ?: getenv('API_URL');
-    if ($url) return $url;
-    
+// Shared helper to load environment variables from server env or local .env files
+function getEnvConfigValue($keys, $default = null) {
+    foreach ((array)$keys as $key) {
+        $val = getenv($key);
+        if ($val !== false && trim($val) !== '') {
+            return trim($val);
+        }
+    }
+
     $paths = [
         __DIR__ . '/.env',
         __DIR__ . '/.env.production',
@@ -17,49 +21,41 @@ function getApiUrl() {
         __DIR__ . '/../backend/.env',
         __DIR__ . '/backend/.env',
     ];
-    
+
     foreach ($paths as $path) {
         if (file_exists($path)) {
             $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
             foreach ($lines as $line) {
                 if (strpos(trim($line), '#') === 0) continue;
                 $parts = explode('=', $line, 2);
-                if (count($parts) === 2 && in_array(trim($parts[0]), ['VITE_API_URL', 'API_URL'])) {
-                    return trim($parts[1], " \t\n\r\0\x0B\"'");
+                if (count($parts) === 2 && in_array(trim($parts[0]), (array)$keys, true)) {
+                    $val = trim($parts[1], " \t\n\r\0\x0B\"'");
+                    if ($val !== '') {
+                        return $val;
+                    }
                 }
             }
         }
     }
-    return "https://tronix365-e-commerse-lk8l.onrender.com";
+    return $default;
+}
+
+function getApiUrl() {
+    return getEnvConfigValue(['VITE_API_URL', 'API_URL'], "https://tronix365-e-commerse-lk8l.onrender.com");
 }
 
 $apiUrl = getApiUrl();
 
-// Helper to load DATABASE_URL from environment or local .env files
 function getDatabaseUrl() {
-    $url = getenv('DATABASE_URL');
-    if ($url) return $url;
-    
-    $paths = [
-        __DIR__ . '/.env',
-        __DIR__ . '/../.env',
-        __DIR__ . '/../backend/.env',
-        __DIR__ . '/backend/.env',
-    ];
-    
-    foreach ($paths as $path) {
-        if (file_exists($path)) {
-            $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-            foreach ($lines as $line) {
-                if (strpos(trim($line), '#') === 0) continue;
-                $parts = explode('=', $line, 2);
-                if (count($parts) === 2 && trim($parts[0]) === 'DATABASE_URL') {
-                    return trim($parts[1], " \t\n\r\0\x0B\"'");
-                }
-            }
-        }
+    return getEnvConfigValue(['DATABASE_URL'], null);
+}
+
+function getMerchantStoreCode() {
+    $fromQuery = isset($_GET['store_code']) ? trim((string)$_GET['store_code']) : '';
+    if ($fromQuery !== '') {
+        return $fromQuery;
     }
-    return null;
+    return getEnvConfigValue(['GOOGLE_MERCHANT_STORE_CODE'], '');
 }
 
 // Normalize function matching frontend src/utils/slugify.js (dots become dashes)
@@ -297,23 +293,9 @@ if ($path === 'sitemap.xml') {
     exit;
 }
 
-// GOOGLE MERCHANT CENTER PRODUCT FEED (RSS 2.0 XML)
-if ($path === 'google-merchant-feed.xml') {
-    header("Content-Type: application/xml; charset=utf-8");
-    header("Cache-Control: public, max-age=1800");
-
-    // If direct DB is unavailable, proxy the live FastAPI feed endpoint first
-    if (!$pdo) {
-        $backendFeed = fetchUrl("$apiUrl/feed/google-merchant.xml", 8.0, 'application/xml');
-        if ($backendFeed && strpos($backendFeed, '<rss') !== false) {
-            echo $backendFeed;
-            exit;
-        }
-    }
-
-    $products = loadCatalogProducts($pdo, $apiUrl);
+function buildNormalizedMerchantItems($products, $baseUrl, $apiUrl) {
     $seenIds = [];
-    $itemsXml = "";
+    $items = [];
 
     foreach ($products as $p) {
         $pTitle = trim($p['title'] ?? '');
@@ -373,31 +355,63 @@ if ($path === 'google-merchant-feed.xml') {
             $cleanDesc = rtrim(substr($cleanDesc, 0, 4997)) . '...';
         }
 
-        $stock = isset($p['stock']) ? (int)$p['stock'] : 0;
+        $stock = isset($p['stock']) ? max(0, (int)$p['stock']) : 0;
         $towerOnly = !empty($p['tower_order_only']);
-        $availability = ($stock > 0 && !$towerOnly) ? 'in_stock' : 'out_of_stock';
-        $formattedPrice = number_format($price, 2, '.', '') . ' INR';
-        $productLink = "$baseUrl/product/$slug";
+        $effectiveStock = $towerOnly ? 0 : $stock;
 
+        $items[] = [
+            'id' => $itemId,
+            'title' => $cleanTitle,
+            'description' => $cleanDesc,
+            'link' => "$baseUrl/product/$slug",
+            'images' => $imgUrls,
+            'availability' => $effectiveStock > 0 ? 'in_stock' : 'out_of_stock',
+            'quantity' => $effectiveStock,
+            'price' => number_format($price, 2, '.', '') . ' INR',
+            'category' => $cat,
+        ];
+    }
+
+    return $items;
+}
+
+// GOOGLE MERCHANT CENTER PRODUCT FEED (RSS 2.0 XML)
+if ($path === 'google-merchant-feed.xml') {
+    header("Content-Type: application/xml; charset=utf-8");
+    header("Cache-Control: public, max-age=1800");
+
+    // If direct DB is unavailable, proxy the live FastAPI feed endpoint first
+    if (!$pdo) {
+        $backendFeed = fetchUrl("$apiUrl/feed/google-merchant.xml", 8.0, 'application/xml');
+        if ($backendFeed && strpos($backendFeed, '<rss') !== false) {
+            echo $backendFeed;
+            exit;
+        }
+    }
+
+    $products = loadCatalogProducts($pdo, $apiUrl);
+    $itemsXml = "";
+
+    foreach (buildNormalizedMerchantItems($products, $baseUrl, $apiUrl) as $item) {
         $additionalImgs = '';
-        foreach (array_slice($imgUrls, 1, 10) as $extraImg) {
+        foreach (array_slice($item['images'], 1, 10) as $extraImg) {
             $additionalImgs .= "\n      <g:additional_image_link>" . xmlEscapeStr($extraImg) . "</g:additional_image_link>";
         }
 
         $itemsXml .= "    <item>\n"
-            . "      <g:id>" . xmlEscapeStr($itemId) . "</g:id>\n"
-            . "      <g:title>" . xmlEscapeStr($cleanTitle) . "</g:title>\n"
-            . "      <g:description>" . xmlEscapeStr($cleanDesc) . "</g:description>\n"
-            . "      <g:link>" . xmlEscapeStr($productLink) . "</g:link>\n"
-            . "      <g:image_link>" . xmlEscapeStr($imgUrls[0]) . "</g:image_link>"
+            . "      <g:id>" . xmlEscapeStr($item['id']) . "</g:id>\n"
+            . "      <g:title>" . xmlEscapeStr($item['title']) . "</g:title>\n"
+            . "      <g:description>" . xmlEscapeStr($item['description']) . "</g:description>\n"
+            . "      <g:link>" . xmlEscapeStr($item['link']) . "</g:link>\n"
+            . "      <g:image_link>" . xmlEscapeStr($item['images'][0]) . "</g:image_link>"
             . $additionalImgs . "\n"
-            . "      <g:availability>$availability</g:availability>\n"
-            . "      <g:price>$formattedPrice</g:price>\n"
+            . "      <g:availability>{$item['availability']}</g:availability>\n"
+            . "      <g:price>{$item['price']}</g:price>\n"
             . "      <g:condition>new</g:condition>\n"
             . "      <g:brand>Tronix365</g:brand>\n"
-            . "      <g:mpn>" . xmlEscapeStr($itemId) . "</g:mpn>\n"
+            . "      <g:mpn>" . xmlEscapeStr($item['id']) . "</g:mpn>\n"
             . "      <g:identifier_exists>no</g:identifier_exists>\n"
-            . "      <g:product_type>" . xmlEscapeStr($cat) . "</g:product_type>\n"
+            . "      <g:product_type>" . xmlEscapeStr($item['category']) . "</g:product_type>\n"
             . "      <g:shipping>\n"
             . "        <g:country>IN</g:country>\n"
             . "        <g:service>Standard</g:service>\n"
@@ -412,6 +426,53 @@ if ($path === 'google-merchant-feed.xml') {
         . "    <title>Tronix365 Product Feed</title>\n"
         . "    <link>" . xmlEscapeStr("$baseUrl/") . "</link>\n"
         . "    <description>Electronic components, microcontrollers, sensors, and IoT modules from Tronix365 India.</description>\n"
+        . $itemsXml
+        . "  </channel>\n"
+        . "</rss>\n";
+    exit;
+}
+
+// GOOGLE MERCHANT CENTER LOCAL PRODUCT INVENTORY FEED (RSS 2.0 XML)
+if ($path === 'google-local-inventory-feed.xml') {
+    $storeCode = getMerchantStoreCode();
+    if ($storeCode === '') {
+        http_response_code(400);
+        header("Content-Type: application/json; charset=utf-8");
+        echo json_encode([
+            "error" => "Missing Google Business Profile store_code. Pass ?store_code=YOUR_CODE or set GOOGLE_MERCHANT_STORE_CODE in .env."
+        ]);
+        exit;
+    }
+
+    header("Content-Type: application/xml; charset=utf-8");
+    header("Cache-Control: public, max-age=1800");
+
+    if (!$pdo) {
+        $backendFeed = fetchUrl("$apiUrl/feed/google-local-inventory.xml?store_code=" . rawurlencode($storeCode), 8.0, 'application/xml');
+        if ($backendFeed && strpos($backendFeed, '<rss') !== false) {
+            echo $backendFeed;
+            exit;
+        }
+    }
+
+    $products = loadCatalogProducts($pdo, $apiUrl);
+    $itemsXml = "";
+    foreach (buildNormalizedMerchantItems($products, $baseUrl, $apiUrl) as $item) {
+        $itemsXml .= "    <item>\n"
+            . "      <g:store_code>" . xmlEscapeStr($storeCode) . "</g:store_code>\n"
+            . "      <g:id>" . xmlEscapeStr($item['id']) . "</g:id>\n"
+            . "      <g:availability>{$item['availability']}</g:availability>\n"
+            . "      <g:quantity>{$item['quantity']}</g:quantity>\n"
+            . "      <g:price>{$item['price']}</g:price>\n"
+            . "    </item>\n";
+    }
+
+    echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+        . '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">' . "\n"
+        . "  <channel>\n"
+        . "    <title>Tronix365 Local Store Inventory Feed</title>\n"
+        . "    <link>" . xmlEscapeStr("$baseUrl/") . "</link>\n"
+        . "    <description>In-store inventory feed for Tronix365 physical shop.</description>\n"
         . $itemsXml
         . "  </channel>\n"
         . "</rss>\n";

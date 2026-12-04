@@ -1,10 +1,10 @@
 import html
 import os
 import re
-from typing import Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional
 from xml.sax.saxutils import escape as xml_escape
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -92,13 +92,13 @@ def _clean_text(text: str, max_len: int) -> str:
     return normalized[: max_len - 3].rstrip() + "..."
 
 
-def build_merchant_feed_xml(
+def _iter_feed_items(
     products: Iterable[ProductDB],
     frontend_url: str = FRONTEND_BASE_URL,
     backend_url: str = BACKEND_BASE_URL,
-) -> str:
-    """Build Google Merchant Center RSS 2.0 XML product feed."""
-    items_xml: List[str] = []
+) -> List[Dict]:
+    """Normalize eligible products once so online and local feeds share identical g:id values."""
+    normalized: List[Dict] = []
     seen_ids = set()
 
     for p in products:
@@ -131,30 +131,54 @@ def build_merchant_feed_xml(
             raw_desc if len(raw_desc) >= 30 else _fallback_description(title, cat)
         )
 
-        stock = getattr(p, "stock", 0) or 0
+        stock = max(0, int(getattr(p, "stock", 0) or 0))
         tower_only = bool(getattr(p, "tower_order_only", False))
-        availability = "in_stock" if (stock > 0 and not tower_only) else "out_of_stock"
+        effective_stock = 0 if tower_only else stock
+        availability = "in_stock" if effective_stock > 0 else "out_of_stock"
 
-        product_link = f"{frontend_url}/product/{slug}"
-        additional_imgs_xml = "".join(
-            f"\n      <g:additional_image_link>{xml_escape(img)}</g:additional_image_link>"
-            for img in images[1:11]
+        normalized.append(
+            {
+                "id": item_id,
+                "title": _clean_text(title, 150),
+                "description": _clean_text(desc_source, 5000),
+                "link": f"{frontend_url}/product/{slug}",
+                "images": images,
+                "availability": availability,
+                "quantity": effective_stock,
+                "price": f"{float(price):.2f} INR",
+                "category": cat,
+            }
         )
 
+    return normalized
+
+
+def build_merchant_feed_xml(
+    products: Iterable[ProductDB],
+    frontend_url: str = FRONTEND_BASE_URL,
+    backend_url: str = BACKEND_BASE_URL,
+) -> str:
+    """Build Google Merchant Center RSS 2.0 XML primary online product feed."""
+    items_xml: List[str] = []
+    for item in _iter_feed_items(products, frontend_url, backend_url):
+        additional_imgs_xml = "".join(
+            f"\n      <g:additional_image_link>{xml_escape(img)}</g:additional_image_link>"
+            for img in item["images"][1:11]
+        )
         items_xml.append(
             f"""    <item>
-      <g:id>{xml_escape(item_id)}</g:id>
-      <g:title>{xml_escape(_clean_text(title, 150))}</g:title>
-      <g:description>{xml_escape(_clean_text(desc_source, 5000))}</g:description>
-      <g:link>{xml_escape(product_link)}</g:link>
-      <g:image_link>{xml_escape(images[0])}</g:image_link>{additional_imgs_xml}
-      <g:availability>{availability}</g:availability>
-      <g:price>{float(price):.2f} INR</g:price>
+      <g:id>{xml_escape(item["id"])}</g:id>
+      <g:title>{xml_escape(item["title"])}</g:title>
+      <g:description>{xml_escape(item["description"])}</g:description>
+      <g:link>{xml_escape(item["link"])}</g:link>
+      <g:image_link>{xml_escape(item["images"][0])}</g:image_link>{additional_imgs_xml}
+      <g:availability>{item["availability"]}</g:availability>
+      <g:price>{item["price"]}</g:price>
       <g:condition>new</g:condition>
       <g:brand>Tronix365</g:brand>
-      <g:mpn>{xml_escape(item_id)}</g:mpn>
+      <g:mpn>{xml_escape(item["id"])}</g:mpn>
       <g:identifier_exists>no</g:identifier_exists>
-      <g:product_type>{xml_escape(cat)}</g:product_type>
+      <g:product_type>{xml_escape(item["category"])}</g:product_type>
       <g:shipping>
         <g:country>IN</g:country>
         <g:service>Standard</g:service>
@@ -177,12 +201,76 @@ def build_merchant_feed_xml(
     )
 
 
+def build_local_inventory_feed_xml(
+    products: Iterable[ProductDB],
+    store_code: str,
+    frontend_url: str = FRONTEND_BASE_URL,
+    backend_url: str = BACKEND_BASE_URL,
+) -> str:
+    """Build Google Merchant Center Local Product Inventory RSS 2.0 XML feed."""
+    clean_store_code = store_code.strip()
+    if not clean_store_code:
+        raise ValueError("store_code must not be empty")
+
+    items_xml: List[str] = []
+    for item in _iter_feed_items(products, frontend_url, backend_url):
+        items_xml.append(
+            f"""    <item>
+      <g:store_code>{xml_escape(clean_store_code)}</g:store_code>
+      <g:id>{xml_escape(item["id"])}</g:id>
+      <g:availability>{item["availability"]}</g:availability>
+      <g:quantity>{item["quantity"]}</g:quantity>
+      <g:price>{item["price"]}</g:price>
+    </item>"""
+        )
+
+    joined_items = "\n".join(items_xml)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">\n'
+        "  <channel>\n"
+        "    <title>Tronix365 Local Store Inventory Feed</title>\n"
+        f"    <link>{xml_escape(frontend_url)}/</link>\n"
+        "    <description>In-store inventory feed for Tronix365 physical shop.</description>\n"
+        f"{joined_items}\n"
+        "  </channel>\n"
+        "</rss>\n"
+    )
+
+
 @router.get("/feed/google-merchant.xml")
 @router.get("/google-merchant-feed.xml")
 async def get_google_merchant_feed(db: Session = Depends(get_db)):
     """Serve live Google Merchant Center RSS 2.0 XML product feed."""
     products = db.query(ProductDB).order_by(ProductDB.id.asc()).all()
     xml_body = build_merchant_feed_xml(products)
+    return Response(
+        content=xml_body,
+        media_type="application/xml; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=1800"},
+    )
+
+
+@router.get("/feed/google-local-inventory.xml")
+@router.get("/google-local-inventory-feed.xml")
+async def get_google_local_inventory_feed(
+    store_code: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Serve live Google Merchant Center Local Product Inventory RSS 2.0 XML feed."""
+    resolved_store_code = (
+        store_code or os.getenv("GOOGLE_MERCHANT_STORE_CODE", "")
+    ).strip()
+    if not resolved_store_code:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Missing Google Business Profile store_code. Pass ?store_code=YOUR_CODE "
+                "or set GOOGLE_MERCHANT_STORE_CODE in environment."
+            ),
+        )
+    products = db.query(ProductDB).order_by(ProductDB.id.asc()).all()
+    xml_body = build_local_inventory_feed_xml(products, resolved_store_code)
     return Response(
         content=xml_body,
         media_type="application/xml; charset=utf-8",
